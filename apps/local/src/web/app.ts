@@ -474,7 +474,7 @@ function render() {
   if (!state.notebook) {
     app.innerHTML = `
       <main class="empty-shell">
-        <h1>Astryx</h1>
+        <h1><span class="astryx-mark" aria-hidden="true"></span> Astryx</h1>
         <a class="example-link" href="/example/">Open example notebook</a>
         <p role="status">${state.error ? escapeHtml(state.error) : "No notebooks found in the workspace’s notebooks/ folder."}</p>
       </main>
@@ -486,7 +486,7 @@ function render() {
     <div class="shell">
       <header class="topbar">
         <div class="brand">
-          <strong>Astryx</strong>
+          <strong><span class="astryx-mark" aria-hidden="true"></span>Astryx</strong>
           ${renderNotebookPicker()}
         </div>
         <div class="top-actions">

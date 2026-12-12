@@ -89,7 +89,7 @@ During migration, collect dependencies from legacy notebook manifests and previe
 
 ### One editor for every workspace
 
-The repository owns the Astro pages. `apps/website/src/pages/index.astro` is the landing page. `apps/website/src/pages/editor.astro` imports the browser client and styles from `apps/local/src/web`. During `npm pack`, Astro builds the editor once. The package includes its HTML, hashed browser assets and the bundled Bun host.
+The repository owns the Astro pages. The Astro homepage reuses `example.astro` so visitors can try the browser demo at both `/` and `/example/`. `apps/website/src/pages/editor.astro` imports the browser client and styles from `apps/local/src/web`. During `npm pack`, Astro builds the editor once. The package includes its HTML, hashed browser assets and the bundled Bun host.
 
 The local host resolves static files relative to the installed package and notebook data relative to the working directory. It serves the same editor at `/` and `/editor/`. The browser calls `/api/notebooks` and loads a selection through `/api/notebook/<name>`. Creating or switching notebooks requires no Astro files, rebuild or extra server per notebook. Compiling a user-authored UI cell is a separate runtime operation.
 
@@ -133,7 +133,7 @@ Track literal cell references and module imports. Reject missing dependencies an
 
 Complete each checkpoint in order. Record the verification command and result in the implementing PR. Check off a milestone only after its acceptance case passes.
 
-- [ ] **1. Format and migration** — In `packages/core`, implement folder discovery, versioned TOML parsing, validation and ordering. Replace the narrow TOML parser so booleans, arrays and nested tables round-trip. Fix the starter path mismatch between `package.json`, `packages/scripts` and the local server. Verify create → open → reorder → save → reopen using two notebooks sharing one workspace.
+- [ ] **1. Format and migration** — In `packages/core`, implement folder discovery, versioned TOML parsing, validation and ordering. Replace the narrow TOML parser so booleans, arrays and nested tables round-trip. Update `packages/scripts/new-notebook.ts` and the local server together when enabling folder creation. Verify create → open → reorder → save → reopen using two notebooks sharing one workspace.
 - [ ] **2. Preserve existing work** — Import legacy star-block files into fresh sibling directories. Preserve the original bytes, section headings, Markdown bullets, cell bodies and legacy dotted IDs through an explicit ID mapping. Flag ambiguous headers or collisions before writing. Copy existing data and exports to distinct external destinations with collision checks. A second import must leave the first intact. Test all three examples in `packages/notebooks` before retiring the old writer.
 - [ ] **3. Package and host** — Extend the packaged `astryx` command with `astryx new image-models`, `astryx open image-models.astryx` and `astryx run image-models.astryx`. Test an installed tarball in an empty workspace. Verify the notebook still contains only `astryx.toml` and `cells/` after running it. Run a second notebook using the same dependency, verify one root installation and confirm independent outputs for identical cell IDs.
 - [ ] **4. Runtime** — Replace manual import splitting and source escaping in `packages/runtime-bun`. Test multiline imports, template literals, semicolon-free code, relative imports, type errors, cycles, timeout, cancellation and stale responses. Stop run and export on save failure.

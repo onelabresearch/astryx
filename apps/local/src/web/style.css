@@ -1,3 +1,4 @@
+@import "./brand.css";
 @import "@fontsource-variable/geist";
 @import "@fontsource-variable/geist-mono";
 
@@ -121,6 +122,9 @@ button:hover {
 }
 
 .brand strong {
+  display: flex;
+  align-items: center;
+  gap: 10px;
   font-size: 22px;
   font-weight: 640;
   letter-spacing: -0.06em;

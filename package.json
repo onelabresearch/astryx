@@ -11,7 +11,7 @@
     "dev": "bun run build:website && bun --watch apps/local/src/server/index.ts",
     "dev:website": "bun run --cwd apps/website dev",
     "build:website": "bun run --cwd apps/website build",
-    "new": "bun scripts/new-notebook.ts",
+    "new": "bun packages/scripts/new-notebook.ts",
     "check": "tsc --noEmit",
     "screenshots:install": "bunx playwright install chromium",
     "prepack": "bun run build:website && bun build apps/local/src/server/index.ts --target=bun --external playwright --outfile=apps/local/dist/server/astryx.js"

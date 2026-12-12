@@ -1,3 +1,4 @@
+@import "../brand.css";
 @import "@fontsource-variable/geist";
 @import "@fontsource-variable/geist-mono";
 :root {
@@ -123,19 +124,10 @@ aside {
   margin-left: auto;
   color: var(--sub);
 }
-.mark {
-  position: relative;
-  width: 25px;
-  height: 25px;
-  display: block;
-}
-.mark i {
-  position: absolute;
-  left: 11px;
-  top: 0;
-  height: 100%;
-  width: 3px;
-  background: currentColor;
+.bar .astryx-mark {
+  color: var(--ink);
+  width: 20px;
+  height: 20px;
 }
 nav {
   padding: 0 13px;

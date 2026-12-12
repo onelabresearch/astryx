@@ -127,7 +127,7 @@ const cellMarkup = files
   .join("");
 root.innerHTML = `
 <aside>
-  <div class="logo"><span class="mark">${Array.from({ length: 6 }, (_, i) => '<i style="transform:rotate(' + i * 30 + 'deg)"></i>').join("")}</span>Astryx ${button("panel", "PanelLeft", "Close sidebar")}</div>
+  <div class="logo"><span class="astryx-mark" aria-hidden="true"></span>Astryx ${button("panel", "PanelLeft", "Close sidebar")}</div>
   <nav><h2>Notebooks</h2>
   ${names.map((k) => button(k, "Notebook", books[k][0], books[k][0])).join("")}
   <h2>Cells</h2>
@@ -137,7 +137,7 @@ root.innerHTML = `
 <button id="scrim" data-do="panel" aria-label="Dismiss sidebar"></button>
 <div class="workspace">
  <div class="bar">
-  ${button("panel", "PanelLeft", "Open sidebar")}<span class="crumb">Notebooks</span><span class="slash">/</span><span id="file"></span>
+  <button data-do="panel" aria-label="Open sidebar" title="Open sidebar"><span class="astryx-mark" aria-hidden="true"></span></button><span class="crumb">Notebooks</span><span class="slash">/</span><span id="file"></span>
   <span id="saved" title="Changes saved in this browser">${icon("CloudCheck")} Saved</span>
   ${button("settings", "SlidersHorizontal", "Parameters", "<span>Parameters</span>")}
   ${button("all", "Play", "Run all cells", "Run all")}

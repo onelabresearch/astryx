@@ -23,7 +23,7 @@ Open [localhost:7331](http://localhost:7331). Use trusted local code. TypeScript
 
 ## Shared editor
 
-Open [the interactive example](http://localhost:7331/example/) on the local host or visit `/example/` on the Astro site. Edit the inputs to the landscape, palette and contact sheet functions, or use Parameters. These examples run a limited set of expressions in the browser and save changes locally. Use the workspace editor for general TypeScript execution.
+Open [the interactive example](http://localhost:7331/example/) on the local host or open the Astro homepage. Edit the inputs to the landscape, palette and contact sheet functions, or use Parameters. These examples run a limited set of expressions in the browser and save changes locally. Use the workspace editor for general TypeScript execution.
 
 The [Astro editor](apps/website/src/pages/editor.astro) loads notebooks through the local Bun API. Switch notebooks in the picker. The same build serves every notebook at [localhost:7331/editor/](http://localhost:7331/editor/). Notebook authors need only the installed package and Bun.
 
@@ -35,8 +35,9 @@ To test the unpublished package, run `npm pack` at the repository root. In a sep
 
 | Command | Purpose |
 | --- | --- |
+| `bun run new my-study` | Create a legacy notebook in `notebooks/` |
 | `bun run check` | Type-check the workspace |
-| `bun run dev:website` | Start the Astro landing page |
+| `bun run dev:website` | Start the interactive Astro example |
 | `bun run build:website` | Build the website |
 
 The browser client and server live in `apps/local`. The Astro pages live in `apps/website`. The internal packages provide parsing, rendering and Bun execution. Follow the [delivery sequence](MASTER.md#delivery-sequence) when migrating these pieces.
