@@ -1,153 +1,32 @@
-# Astryx Starter
+# Astryx
 
-Astryx is a small local-first notebook prototype for HTML, CSS, Markdown, JSON, and TypeScript cells.
+Astryx is a local-first browser notebook for TypeScript, web experiments and AI workflows.
 
-This starter intentionally begins with the smallest buildable thing:
+[Notebook format and implementation plan](MASTER.md) · [Contributor instructions](AGENTS.md)
 
-```txt
-Bun local host
-+ browser notebook shell
-+ vertical cell feed
-+ HTML / CSS / Markdown / JSON cells
-+ bounded local TypeScript cells
-+ export HTML
-+ optional screenshot PNG through Playwright
-```
+## Target format
 
-No Docker. No Jupyter protocol. No fake UI framework. No Astro. No WASM.
+An author opens a folder such as `image-models.astryx/`. Its only entries are `astryx.toml` and `cells/`. All notebooks in a workspace share its root `package.json` and lockfile. A single npm package supplies the editor, execution and rendering. The workspace holds datasets and generated assets.
 
-## Quick start
+## Running the current prototype
 
-```bash
+The current Bun host reads legacy star-block notebooks. Folder format v1 and the public CLI are planned. From the repository root, install dependencies and copy an example into the host's discovery directory.
+
+```sh
 bun install
-bun run new button-lab
+mkdir -p notebooks
+cp -Rn packages/notebooks/button-lab notebooks/
 bun run dev
 ```
 
-Open:
+Open [localhost:7331](http://localhost:7331). Use trusted local code. TypeScript runs in a Bun child process with time and output limits. The prototype supports Markdown, JSON, CSS and HTML previews, TypeScript checks and execution, HTML fragment export and optional PNG capture. Run `bun run screenshots:install` for Chromium.
 
-```txt
-http://localhost:7331
-```
+## Development
 
-## Master Plan
+| Command | Purpose |
+| --- | --- |
+| `bun run check` | Type-check the workspace |
+| `bun run dev:website` | Start the Astro landing page |
+| `bun run build:website` | Build the website |
 
-Read [MASTER.md](/Volumes/T9/cursor/astryx/MASTER.md) for the product direction, source/rendering distinction, repo layout, current problems, and roadmap.
-
-## Notebook folder shape
-
-```txt
-notebooks/
-  button-lab/
-    astryx.toml
-    notebook.astryx
-    data/
-    out/
-```
-
-Meaning:
-
-```txt
-astryx.toml       small config
-notebook.astryx   source cells
-data/             user input files
-out/              exported output files
-```
-
-## Repo shape
-
-```txt
-apps/local/              @astryx/local, Bun server and browser shell
-packages/core/           @astryx/core, notebook model/config/parser/run types
-packages/renderer/       @astryx/renderer, markdown/html rendering
-packages/runtime-bun/    @astryx/runtime-bun, bounded local cell execution
-scripts/                 local project scripts
-notebooks/               example/local notebooks
-```
-
-## TypeScript cells
-
-`.ts` cells run as trusted local code in a child Bun process and can be typechecked per cell. They are bounded by notebook execution config, but they are not a hostile-code sandbox.
-
-```astryx
-*** 003 FirstRun.ts
-ctx.text("Hello from TypeScript");
-ctx.json({ ok: true });
-await ctx.out.writeJson("result.json", { ok: true });
-```
-
-Execution defaults:
-
-```toml
-[execution]
-timeoutMs = 5000
-stdoutBytes = 1048576
-stderrBytes = 1048576
-resultBytes = 5242880
-maxConcurrentRuns = 1
-```
-
-## View and render support
-
-Current cell views:
-
-```txt
-.html  iframe preview, export HTML, screenshot PNG
-.md    simple markdown preview
-.json  formatted JSON preview
-.css   code preview and injected into HTML previews
-.ts    Check Types and Run TS buttons with text/json/table/stdout/stderr result view
-```
-
-Only `.html` has full visual export/screenshot rendering today. `.ts` renders execution results, not components.
-
-## Starter source example
-
-```astryx
-* astryx 0.1
-
-** Start
-
-*** 000 Welcome.md
-# Button Lab
-
-Write notes and cells below.
-
-*** 001 Card.html
-<main>
-  <h1>Hello Astryx</h1>
-  <p>Write normal HTML.</p>
-  <button>Primary</button>
-</main>
-
-*** 002 Styles.css
-body {
-  padding: 24px;
-}
-
-*** 003 Data.json
-{
-  "name": "Astryx",
-  "status": "v0"
-}
-```
-
-## Screenshot support
-
-Screenshots use Playwright if installed.
-
-```bash
-bun run screenshots:install
-```
-
-Then use the **Screenshot PNG** button on an `.html` cell.
-
-If Playwright is not installed, export HTML still works.
-
-## What to build next
-
-1. Cell-level insert/delete/move controls.
-2. Better editor behavior for plain HTML/CSS/TS.
-3. Richer `.ts` helpers and output records.
-4. `.bench` cells for mount time, heap, JS size, screenshot, and viewport tests.
-5. Tauri wrapper after the web shell feels good.
+The browser and server live in `apps/local`. The Astro site lives in `apps/website`. The internal packages provide parsing, rendering and Bun execution. Follow the [delivery sequence](MASTER.md#delivery-sequence) when migrating these pieces.

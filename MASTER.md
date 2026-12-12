@@ -1,377 +1,136 @@
-# Astryx Master Plan
+# Astryx notebook format v1 — implementation plan
 
-This document is the source of truth for what Astryx is, where things live, and what we are building toward.
+**Status** · Target design for onelabresearch/astryx. Baseline commit `a1b7d36` implements the earlier prototype. Format version 1 is independent of the npm package version.
 
-## One Sentence
+## What the author sees
 
-Astryx is a local-first notebook for plain Markdown, HTML, CSS, JSON, and TypeScript, with a browser app that renders cells, typechecks/runs TypeScript locally, and exports useful artifacts.
+An author opens `image-models.astryx/` in a browser, edits a prompt, runs a cell and sees a gallery. Changing the gallery width updates the existing images immediately. Changing the prompt marks affected results stale. The author decides when to spend another model call.
 
-It is not Jupyter, not a full app framework, not a fake UI library, and not a sandbox platform.
+Ship one public npm package, `astryx`. It owns the CLI, browser editor, compiler, renderer, dependency resolution, execution and storage adapters. Each notebook contains one configuration file and one cell directory. Install dependencies once at the workspace root.
 
-## The Key Distinction
-
-There are two different things:
-
-```txt
-1. Notebook source
-   The file a person opens in Cursor, VS Code, vim, or any editor.
-
-2. Notebook renderer/editor
-   The browser UI that turns that source into previews, runs, outputs, screenshots, and exports.
-```
-
-Jupyter works the same way conceptually. A `.ipynb` file is JSON; the Jupyter frontend reads that JSON and renders Markdown, code, and output MIME types in the browser. The raw file is not the browser experience.
-
-Astryx should keep the same separation, but with a source file that is pleasant to read in an IDE.
-
-## Product Goals
-
-Astryx should make it easy to:
-
-```txt
-write notes
-write normal HTML
-write CSS beside that HTML
-run small TypeScript cells
-preview HTML/CSS in a browser
-capture structured TypeScript outputs
-export fragments, screenshots, and later benchmarks
-keep every notebook as a normal local folder
-```
-
-The product should feel like a notebook, not like a generated app project.
-
-## Non-Goals
-
-Do not build these into the core right now:
-
-```txt
-Jupyter protocol
-Docker runtime
-remote execution
-multi-user collaboration
-fake Astryx UI primitives
-required React
-required Astro
-full hostile-code sandboxing
-full IDE extension
-```
-
-Those may become integrations later, but they should not shape the first clean version.
-
-## Current Prototype
-
-The current prototype uses:
-
-```txt
-notebooks/<name>/
-  astryx.toml
-  notebook.astryx
+```text
+research/
+  package.json
+  bun.lock
+  image-models.astryx/
+    astryx.toml
+    cells/
+      001-intro.md
+      002-generate.ts
+      003-gallery.tsx
+  agent-tests.astryx/
+    astryx.toml
+    cells/
+      001-evaluate.ts
   data/
-  out/
-  .astryx/       generated run state
+  assets/
+  output/
 ```
 
-`notebook.astryx` is a star-block source file:
+The parent is the workspace. Data and shared assets live there. Store generated files under `output/<notebook>/<run-id>/`. Keep credentials in the host environment and cache, logs, installed dependencies and build products in host-managed storage outside the notebook. Share installed dependencies across the workspace. Isolate state and results by notebook and run. Allow a folder to travel without carrying secrets, source datasets or execution history. Report missing external inputs by name when reopening it elsewhere.
 
-```astryx
-* astryx 0.1
+## File contract
 
-** Section
+- The folder stem identifies the notebook within its workspace. The TOML title is its display name. New notebooks use a nonempty slug and the suffix `.astryx`.
+- Discover direct files under `cells/`. Accept a three-digit ID and optional slug, as in `002.ts` or `002-generate.ts`. Allocate from 001 and retain 000 for imports. Reject duplicate IDs across extensions. Keep IDs stable when the author renames or moves a cell.
+- Sort numerically by default. On first manual reorder, write a complete `[notebook].order` array of string IDs. Update it on insert and delete. Append newly discovered IDs in numeric order. Report duplicate or missing references before saving. Never renumber files to reorder them.
+- Start with Markdown, HTML, CSS, JSON, TS and existing JS support. Add TSX as the first compiled UI cell. Keep standard relative imports for helpers and ordinary package imports for reusable libraries. Resolve notebook files inside the selected root and detect symlink escapes.
+- A save changes the edited file only, plus metadata when necessary. Check revisions, validate first, stage writes and recover interrupted multi-file changes. Preserve unrelated TOML keys and comments.
 
-*** 000 Note.md
-# Note
-
-*** 001 Demo.html
-<button>Save</button>
-
-*** 002 Styles.css
-button {
-  padding: 8px 12px;
-}
-
-*** 003 Run.ts
-ctx.json({ ok: true });
-```
-
-This works, but it is not the ideal long-term source format because it is custom syntax.
-
-## Target Source Format
-
-The target should be Markdown-native:
-
-```txt
-notebooks/<name>/
-  astryx.toml
-  notebook.md
-  data/
-  out/
-  .astryx/
-```
-
-Example:
-
-````md
-# Button Lab
-
-Plain notes render naturally in any Markdown preview.
-
-```html id=001 name=button
-<button class="primary">Save</button>
-```
-
-```css id=002 name=styles
-.primary {
-  background: black;
-  color: white;
-}
-```
-
-```ts id=003 name=data
-ctx.json({ ok: true });
-```
-````
-
-Why this is better:
-
-```txt
-readable in any IDE
-normal Markdown preview works for notes
-HTML/CSS/TS are obvious fenced code blocks
-no custom star syntax to learn
-browser app can still parse cells
-no second generated Markdown representation needed
-```
-
-Important: do not maintain both `notebook.astryx` and `notebook.md` as separate source files. That will drift. The source should be one file.
-
-## Rendering Model
-
-The browser app is the renderer.
-
-Current cell behavior should be:
-
-```txt
-.md    render Markdown text
-.html  render an HTML fragment
-.css   inject into HTML previews/exports
-.json  render formatted JSON
-.ts    typecheck, run locally, and render outputs
-```
-
-HTML cells should be fragments by default, not full documents:
-
-```html
-<button>Save</button>
-```
-
-not:
-
-```html
-<!doctype html>
-<html>
-...
-</html>
-```
-
-If we later need full-document mode, it should be explicit, for example:
-
-````md
-```html mode=document
-<!doctype html>
-...
-```
-````
-
-## TypeScript Execution
-
-TypeScript cells typecheck and run locally through Bun, but not in the server process.
-
-Execution path:
-
-```txt
-browser clicks Run
-→ local Bun server
-→ packages/runtime-bun
-→ child Bun process
-→ .astryx/runs/<run-id>/
-→ result returned to browser
-```
-
-Default limits should stay conservative:
+### Minimal astryx.toml
 
 ```toml
-[execution]
-timeoutMs = 5000
-stdoutBytes = 1048576
-stderrBytes = 1048576
-resultBytes = 5242880
-maxConcurrentRuns = 1
+title = "Image Models"
+version = "1"
 ```
 
-This is operational isolation. It is not security sandboxing. Astryx notebooks are local trusted code.
+### Optional settings in the same file
 
-## Output Model
+```toml
+[display]
+layout = "stacked"
+width = "100%"
+height = "auto"
 
-TypeScript cells should produce outputs through a small context API:
+[execution]
+runtime = "bun"
+reactive = false
+
+[params]
+count = 4
+seed = 42
+
+[presets.mobile]
+width = 390
+height = 844
+
+[cells.003]
+preset = "mobile"
+height = 600
+```
+
+After dragging cells, an optional `[notebook]` table can contain `order = ["001", "003", "002"]`. Order controls presentation. Execution follows dependencies.
+
+### Workspace package.json
+
+```json
+{
+  "private": true,
+  "type": "module",
+  "dependencies": {}
+}
+```
+
+The example is an empty workspace before installation. Install Astryx once at the root with `bun add astryx` after publication. Add provider SDKs and UI libraries there as needed. Preserve existing package scripts and use the workspace package manager’s lockfile. Resolve all notebooks against that root. Include the lockfile hash in cache keys and run records. When a notebook travels alone, identify missing packages and offer a workspace install.
+
+During migration, collect dependencies from legacy notebook manifests and preview a single root manifest diff. Preserve compatible versions and flag conflicts before writing. Use separate workspaces for incompatible dependency sets. Keep the original manifests in the legacy backup.
+
+## Browser and execution contract
+
+**Editor.** Build the shell in Astro with native HTML, CSS and TypeScript. Use a persistent editor and output node per cell. Preserve cursor, selection, undo history and mounted state during unrelated saves. Provide insert, duplicate, move, delete, run and stop. Keep the notebook header compact with Settings, Parameters and Run All.
+
+**Settings.** The visual panel and TOML view edit the same model. Resolve each property from built-in defaults, notebook display settings, selected preset, cell settings and finally explicit display arguments. Later values win. Reset removes the local override. In the example, cell 003 resolves to 390 × 600. A code override of width 720 yields 720 × 600. Screenshot and preview use the same resolved dimensions.
+
+**Execution.** Use Bun for trusted local TypeScript. Compile cells as real modules with source maps. The proposed public helpers are `params`, `cell(id)` and `display(value, options)` from `astryx`. A default export produces one automatic output. An explicit display emits an additional output. Keep provider-specific AI libraries optional.
 
 ```ts
-ctx.text("hello");
-ctx.json({ ok: true });
-ctx.table([{ name: "alpha", score: 1 }]);
+// 002-generate.ts — use a fixture before connecting a paid provider
+import { params } from "astryx"
 
-const input = await ctx.data.json<{ ok: boolean }>("input.json");
-await ctx.out.writeJson("result.json", input);
+export default Array.from({ length: params.count }, (_, index) => ({
+  label: "Sample " + (index + 1),
+  seed: params.seed + index
+}))
 ```
 
-The browser should render outputs by type:
+```tsx
+// 003-gallery.tsx — the host resolves cell data before browser mounting
+import { cell } from "astryx"
 
-```txt
-text   preformatted text
-json   formatted JSON
-table  table/grid view
-stdout preformatted stream
-stderr error stream
-error  message and stack
+const samples = await cell("002")
+export default function Gallery() {
+  return <ul>{samples.map(({ label, seed }) =>
+    <li key={seed}>{label} · {seed}</li>
+  )}</ul>
+}
 ```
 
-This mirrors the Jupyter idea of typed outputs without adopting the Jupyter protocol.
+Track literal cell references and module imports. Reject missing dependencies and cycles with the dependency path. Run prerequisites once per run. Key results by source, dependency revisions, parameters and runtime. Tag events with notebook, cell, revision and run ID. Drop late responses. Cancel interrupted work and enforce validated time, concurrency and output limits. Default to manual execution for paid or side-effecting work.
 
-## Export Model
+**Rendering.** Pass typed records across the host boundary. Render text, tables, JSON, images and asset lists automatically. Send asset references instead of large inline payloads. Compile user-authored TSX at run time with the appropriate adapter. Mount trusted components into persistent DOM targets and dispose them on replacement. Use optional Shadow DOM for styles and isolated browser previews for untrusted apps or exact viewport tests. Keep credentials and server imports out of client bundles. Run untrusted code in isolated compute before enabling hosted execution.
 
-Default exports should be literal and unsurprising:
+## Delivery sequence
 
-```txt
-HTML cell export       HTML fragment + injected CSS
-Screenshot            rendered fragment in Chromium
-TS output export       JSON run result, later
-Benchmark export       run report, later
-```
+Complete each checkpoint in order. Record the verification command and result in the implementing PR. Check off a milestone only after its acceptance case passes.
 
-Do not wrap HTML fragments in full documents unless the user asks for document mode.
+- [ ] **1. Format and migration** — In `packages/core`, implement folder discovery, versioned TOML parsing, validation and ordering. Replace the narrow TOML parser so booleans, arrays and nested tables round-trip. Fix the starter path mismatch between `package.json`, `packages/scripts` and the local server. Verify create → open → reorder → save → reopen using two notebooks sharing one workspace.
+- [ ] **2. Preserve existing work** — Import legacy star-block files into fresh sibling directories. Preserve the original bytes, section headings, Markdown bullets, cell bodies and legacy dotted IDs through an explicit ID mapping. Flag ambiguous headers or collisions before writing. Copy existing data and exports to distinct external destinations with collision checks. A second import must leave the first intact. Test all three examples in `packages/notebooks` before retiring the old writer.
+- [ ] **3. Package and host** — Bundle the browser app and CLI behind one npm entry point. Support `astryx new image-models`, `astryx open image-models.astryx` and `astryx run image-models.astryx`. Test an installed tarball in an empty workspace. Verify the notebook still contains only `astryx.toml` and `cells/` after running it. Run a second notebook using the same dependency, verify one root installation and confirm independent outputs for identical cell IDs.
+- [ ] **4. Runtime** — Replace manual import splitting and source escaping in `packages/runtime-bun`. Test multiline imports, template literals, semicolon-free code, relative imports, type errors, cycles, timeout, cancellation and stale responses. Stop run and export on save failure.
+- [ ] **5. Browser UI** — Reuse the Astro project in `apps/website` and host APIs in `apps/local`. Replace whole-page HTML rewrites with keyed cell updates. Add settings, parameter controls and per-cell resets. Test that a resize preserves input focus and triggers zero executions.
+- [ ] **6. Outputs** — Extend `packages/renderer` and the core output types. Render actual tables, galleries and TSX. Test style isolation, viewport sizing, cleanup and HTML/PNG exports. Verify unrelated edits preserve a mounted counter.
+- [ ] **7. AI and hosted execution** — Stream model and agent events into the same output protocol. Persist assets externally and expose preview, files and errors. Validate with a deterministic image fixture, then an opt-in live run. Add Vercel-hosted isolated execution after local acceptance.
 
-## Repo Layout
+## Release check
 
-Current repo layout:
-
-```txt
-apps/local/
-  package.json         @astryx/local
-  src/server/          Bun HTTP server and APIs
-  src/web/             browser notebook shell
-
-packages/core/
-  package.json         @astryx/core
-  src/model.ts         shared notebook types
-  src/config.ts        tiny TOML config parser
-  src/parse.ts         notebook source parser/serializer
-  src/run.ts           run result/output types
-
-packages/renderer/
-  package.json         @astryx/renderer
-  src/markdown.ts      markdown preview renderer
-  src/render.ts        HTML fragment rendering/export helpers
-  src/style.ts         tiny reset CSS
-
-packages/runtime-bun/
-  package.json         @astryx/runtime-bun
-  src/index.ts         bounded local TS execution
-
-scripts/
-  new-notebook.ts      creates a notebook folder
-
-notebooks/
-  empty/               minimal example
-  button-lab/          HTML/CSS/TS example
-  runtime-lab/         runtime behavior tests
-```
-
-## Package Responsibilities
-
-`packages/core` should know about notebook data, not browser UI or Bun process execution.
-
-`packages/renderer` should convert cells into display/export strings. It should not invent a design system.
-
-`packages/runtime-bun` should typecheck and run TS cells with limits. It should not know about browser layout.
-
-`apps/local` should glue everything together: filesystem, API routes, browser bundle, and notebook UI.
-
-## Current Problems To Fix
-
-The prototype still needs cleanup:
-
-```txt
-1. Move from notebook.astryx to notebook.md.
-2. Make cell type/filename editing reliable in the browser UI.
-3. Make HTML fragment export the default everywhere.
-4. Remove stale generated artifacts from examples.
-5. Keep config small and obvious.
-6. Add insertion/deletion/reordering controls.
-7. Add tests around parser, renderer, and runtime behavior.
-```
-
-## Roadmap
-
-### Phase 1: Clean Source
-
-```txt
-adopt notebook.md as the source file
-parse Markdown headings and fenced code blocks as cells
-keep notebook.astryx compatibility only as migration support
-make IDE viewing useful without a special extension
-```
-
-### Phase 2: Better Browser Editing
-
-```txt
-edit cell name/type in the UI
-insert/delete/move cells
-save without corrupting source
-show render mode clearly
-show run state clearly
-```
-
-### Phase 3: Runtime Output
-
-```txt
-stabilize ctx API
-persist run records
-export run results
-render tables nicely
-add output size/timeout UI
-```
-
-### Phase 4: Visual Workflows
-
-```txt
-screenshot matrix
-viewport controls
-simple benchmark cells
-compare screenshots/runs
-```
-
-### Phase 5: Packaging
-
-```txt
-Tauri or local desktop shell
-project-level notebook browser
-optional IDE integration
-```
-
-## Design Principle
-
-When deciding between a clever Astryx-specific feature and a boring web-native feature, choose the boring web-native feature.
-
-Use:
-
-```txt
-Markdown for notes
-HTML for markup
-CSS for style
-TypeScript for logic
-JSON for data
-local folders for notebooks
-browser app for rich rendering
-```
-
-Avoid inventing syntax, UI vocabulary, or execution semantics unless there is a concrete problem that normal web primitives cannot solve.
+From a clean install, create a notebook, edit and reorder cells, run a dependency chain, resize one preview, export an asset and reopen it. Verify stable IDs, intact source, one execution per prerequisite, zero extra paid calls and no generated files in the notebook. Keep the legacy reader until migration passes on existing examples. Defer additional framework adapters, freeform canvas and editor extensions until this workflow passes.
