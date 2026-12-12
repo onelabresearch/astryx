@@ -23,6 +23,8 @@ Open [localhost:7331](http://localhost:7331). Use trusted local code. TypeScript
 
 ## Shared editor
 
+Open [the interactive example](http://localhost:7331/example/) on the local host or visit `/example/` on the Astro site. Edit the inputs to the landscape, palette and contact sheet functions, or use Parameters. These examples run a limited set of expressions in the browser and save changes locally. Use the workspace editor for general TypeScript execution.
+
 The [Astro editor](apps/website/src/pages/editor.astro) loads notebooks through the local Bun API. Switch notebooks in the picker. The same build serves every notebook at [localhost:7331/editor/](http://localhost:7331/editor/). Notebook authors need only the installed package and Bun.
 
 `bun run dev` builds the editor before starting the local host. Rerun it after changing browser code or styles. The standalone Astro site has no local notebook API.

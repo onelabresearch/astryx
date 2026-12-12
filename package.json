@@ -29,6 +29,7 @@
   "files": [
     "apps/local/dist/server/astryx.js",
     "apps/website/dist/editor",
+    "apps/website/dist/example",
     "apps/website/dist/_astro"
   ]
 }

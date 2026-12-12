@@ -156,6 +156,10 @@ const server = Bun.serve({
         return new Response(Bun.file(editorPage));
       }
 
+      if (url.pathname === "/example" || url.pathname === "/example/") {
+        return new Response(Bun.file(join(webRoot, "example", "index.html")));
+      }
+
       if (url.pathname.startsWith("/_astro/")) {
         const asset = Bun.file(safeJoin(webRoot, url.pathname.slice(1)));
         if (await asset.exists()) return new Response(asset);
