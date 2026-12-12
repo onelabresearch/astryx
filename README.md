@@ -23,7 +23,11 @@ Open [localhost:7331](http://localhost:7331). Use trusted local code. TypeScript
 
 ## Shared editor
 
-Open the Astro homepage or the packaged host’s examples. These run a limited set of expressions and store changes in this browser. General TypeScript execution uses the local workspace editor.
+Open the Astro homepage or the packaged host’s examples. Edit any cell, press **Shift + Enter** to run it or **Ctrl / Cmd + Enter** to run the notebook in order. Use **+ Code cell** to experiment. Changes stay in this browser. The reset arrow restores one example cell.
+
+Browser cells run TypeScript after type stripping. The last expression, `display(value)`, DOM nodes and `console.log` render below the code. Later cells can read snapshots of earlier top-level named variables that support structured cloning. Functions and DOM nodes stay in their own cell. Rerun later cells to refresh their inputs. Try adding a cell with `xs.filter(x => x > 0).length` in Math playground.
+
+Each output uses an isolated sandboxed frame with network access restricted by its content security policy. Use trusted code. The loop guard and completion timeout cannot interrupt every form of synchronous work. For package imports, file access and type checking, use the local Bun workspace editor.
 
 - [Dune studies](http://localhost:7331/example/?book=dunes) generates a gallery, palette, split comparison, monochrome study and downloadable contact sheet.
 - [Math playground](http://localhost:7331/example/?book=math) plots sine waves, tangents and polar roses with live sliders.
@@ -45,6 +49,7 @@ To test the unpublished package, run `npm pack` at the repository root. In a sep
 | --- | --- |
 | `bun run new my-study` | Create a legacy notebook in `notebooks/` |
 | `bun run check` | Type-check the workspace |
+| `node packages/scripts/test-examples.mjs` | Test the running local host in Playwright Chromium |
 | `bun run dev:website` | Start the interactive Astro example |
 | `bun run build:website` | Build the website |
 

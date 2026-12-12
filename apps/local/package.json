@@ -9,7 +9,10 @@
     "@astryx/runtime-bun": "workspace:*",
     "@fontsource-variable/geist": "^5.3.1",
     "@fontsource-variable/geist-mono": "^5.3.1",
+    "acorn": "8",
+    "acorn-walk": "8",
     "lucide": "^1.91.0",
-    "smol-toml": "1.6.1"
+    "smol-toml": "1.6.1",
+    "sucrase": "3.35.0"
   }
 }

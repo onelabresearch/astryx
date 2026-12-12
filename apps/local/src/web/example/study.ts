@@ -19,13 +19,13 @@ import {
   ChevronRight,
   CloudCheck,
 } from "lucide";
-import { light, renderScene, swatches, type Parameters } from "./art";
-
+import { books, type Study } from "./notebooks";
+import { execute, type Session, type Scope } from "./kernel";
 import { configure, defaults, validate, cellId, type Controls } from "./config";
-import { graph } from "./graphs";
-import { mount } from "./components";
-import { Scaling, ChartSpline, Blocks } from "lucide";
+import { Scaling, ChartSpline, Blocks, Plus, Trash2 } from "lucide";
 const glyphs = {
+  Plus,
+  Trash2,
   Scaling,
   ChartSpline,
   Blocks,
@@ -60,74 +60,19 @@ function icon(key: Icon) {
 function button(action: string, glyph: Icon, label: string, caption = "") {
   return `<button data-do="${action}" title="${label}" aria-label="${label}">${icon(glyph)}${caption}</button>`;
 }
-const books = {
-  dunes: [
-    "Dune studies",
-    "Generate three desert prints, sample their colors and compare the light.",
-  ],
-  math: ["Math playground", "Move the sliders to explore frequency, slope and polar curves."],
-  web: [
-    "Web components",
-    "Play a loop and try a counter. Each custom element manages its own state.",
-  ],
-};
-type Study = keyof typeof books;
 const names = Object.keys(books) as Study[];
-type Spec = [
-  file: string,
-  prefix: string,
-  key: string,
-  value: number,
-  min: number,
-  max: number,
-  step: number,
-];
-const examples: Record<Study, Spec[]> = {
-  dunes: [
-    ["landscape.ts", "", "seed", 42, 0, 99999, 1],
-    ["palette.ts", "const colors = palette(series, ", "count", 6, 2, 10, 1],
-    ["compare.ts", "const split = compare(series, ", "position", 50, 0, 100, 1],
-    ["contrast.ts", "const prints = grayscale(series, ", "contrast", 1.2, 0, 3, 0.1],
-    ["contact-sheet.ts", "const sheet = contactSheet(series, ", "gap", 12, 0, 120, 1],
-  ],
-  math: [
-    ["sine.ts", "const wave = sine(", "frequency", 2, 1, 6, 1],
-    ["tangent.ts", "const line = tangent(", "point", 1, -2, 2, 0.05],
-    ["rose.ts", "const curve = rose(", "factor", 5, 1, 10, 1],
-  ],
-  web: [
-    ["sequencer.ts", 'mount("step-grid", ', "tempo", 108, 50, 200, 1],
-    ["counter.ts", 'mount("step-counter", ', "start", 8, 0, 24, 1],
-  ],
-};
-const initial: Parameters = {
-  seed: 42,
-  layers: 6,
-  grain: 0.18,
-  light: ["Dawn", "Dusk", "Midnight"],
-};
-function expression(spec: Spec, value = spec[3]) {
-  return spec[1] + "{ " + spec[2] + ": " + value + " })";
-}
-function argument(spec: Spec, code: string) {
-  const [, prefix, key, , min, max, step] = spec;
-  const compact = code.replace(/\s+/g, "").replace(/;$/, "");
-  const start = prefix.replace(/\s+/g, "") + "{" + key + ":";
-  const token = compact.slice(start.length, -2);
-  if (
-    !compact.startsWith(start) ||
-    !compact.endsWith("})") ||
-    !/^[-+]?(?:\d+\.?\d*|\.\d+)$/.test(token)
-  )
-    throw Error("Use " + expression(spec));
-  const n = Number(token);
-  if (n < min || n > max || Math.abs(n / step - Math.round(n / step)) > 1e-7)
-    throw Error("Use " + key + " from " + min + " to " + max + " in steps of " + step + ".");
-  return n;
-}
 let files: string[] = [];
 let config = defaults();
-let cleanups: (void | (() => void))[] = [];
+let current: Study = "dunes";
+let params: Controls = {};
+let sessions: (Session | undefined)[] = [];
+let results: Scope[] = [];
+let epoch = 0;
+let sequence = 0;
+let pending: Session | undefined;
+let images: HTMLCanvasElement[] = [];
+let labels: string[] = [];
+let selected = 0;
 const root = document.querySelector<HTMLElement>("#study")!;
 const find = <T extends HTMLElement = HTMLElement>(query: string) =>
   document.querySelector<T>(query)!;
@@ -145,42 +90,27 @@ function save(key: string, value: string) {
     find("#saved").textContent = "Session only";
   }
 }
-function source(kind: Study, params: Parameters) {
-  return `const series = ${kind}({
-  seed: ${params.seed}, layers: ${params.layers}, grain: ${params.grain},
-  light: ${JSON.stringify(params.light).replaceAll('","', '", "')}
-})`;
-}
-let current: Study = "dunes";
-let params: Parameters;
-let images: HTMLCanvasElement[] = [];
-let selected = 0;
-
 const esc = (s: string) =>
   s.replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll(">", "&gt;");
-function cellMarkup() {
-  return files
-    .map(
-      (file, i) => `
+function cellMarkup(file: string, i: number) {
+  return `
 <article id="cell-${i}" data-index="${i}">
  <header>
   ${button("run", "Play", "Run " + file)} <span class="ts">TS</span>${file}
   <span class="timing"></span>
-  ${button("override", "Scaling", "Output settings for " + file)}${button("copy", "Copy", "Copy code")}${button("fold", "ChevronDown", "Toggle code")}
+  ${i >= Object.keys(books[current].cells).length ? button("remove", "Trash2", "Delete cell") : button("restore", "RotateCcw", "Restore " + file)}${button("override", "Scaling", "Output settings for " + file)}${button("copy", "Copy", "Copy code")}${button("fold", "ChevronDown", "Toggle code")}
  </header>
- <div class="editor"><pre class="lines" aria-hidden="true"></pre><div class="code"><pre aria-hidden="true"></pre><textarea autocapitalize="off" autocorrect="off" autocomplete="off" spellcheck="false" wrap="off" aria-label="Edit ${file}"></textarea></div></div>
+ <div class="editor"><div class="code"><pre aria-hidden="true"></pre><textarea autocapitalize="off" autocorrect="off" autocomplete="off" spellcheck="false" wrap="soft" aria-label="Edit ${file}"></textarea></div></div>
  <div class="error" role="alert" hidden></div>
  <section class="out" id="out-${i}"></section>
-</article>`,
-    )
-    .join("");
+</article>`;
 }
 root.innerHTML = `
 <aside>
   <div class="logo"><span class="astryx-mark" aria-hidden="true"></span>Astryx ${button("panel", "PanelLeft", "Close sidebar")}</div>
   <nav><h2>Notebooks</h2>
-  ${names.map((k) => button(k, k === "math" ? "ChartSpline" : k === "web" ? "Blocks" : "Notebook", books[k][0], books[k][0])).join("")}
-  <h2>Cells</h2>
+  ${names.map((k) => button(k, k === "math" ? "ChartSpline" : k === "web" ? "Blocks" : "Notebook", books[k].title, books[k].title)).join("")}
+  <h2>Cells ${button("add", "Plus", "Add code cell")}</h2>
   <div id="links"></div></nav>
   <footer>${button("keys", "Keyboard", "Keyboard shortcuts", "Shortcuts")}${button("theme", "Moon", "Switch theme")}</footer>
 </aside>
@@ -195,7 +125,7 @@ root.innerHTML = `
  <main>
   <div class="heading"><h1></h1>${button("shuffle", "Dices", "Randomize seed", "Shuffle")}</div>
   <p id="description"></p>
-  <div id="cells"></div>
+  <div id="cells"></div>${button("add", "Plus", "Append code cell", "Code cell")}
  </main>
 </div>
 <dialog id="config"></dialog><dialog id="viewer"><header><strong></strong>${button("download", "Download", "Save PNG")}${button("close", "X", "Close preview")}</header>
@@ -204,7 +134,7 @@ root.innerHTML = `
 </dialog>
 <dialog id="help"><header><strong>Shortcuts</strong>${button("close", "X", "Close shortcuts")}</header>
 <p>Run focused cell <kbd>Shift + Enter</kbd></p><p>Run all cells <kbd>⌘ / Ctrl + Enter</kbd></p><p>Browse preview <kbd>← / →</kbd></p><p>Close preview <kbd>Esc</kbd></p>
-<p class="note">Edit the arguments shown or open Config. This demo saves your changes in this browser. Use the local editor for general TypeScript.</p>
+<p class="note">Run TypeScript with Shift + Enter. The last expression, display(value) and console.log appear below the code. Later cells can reuse named data from earlier runs. DOM nodes and functions stay in their cell. Edits save in this browser.</p>
 ${button("reset", "RotateCcw", "Restore example", "Restore current example")}</dialog>
 <div role="status" id="toast"></div>`;
 let cells: HTMLElement[] = [];
@@ -220,183 +150,117 @@ function toast(message: string) {
 }
 function paint(input: HTMLTextAreaElement) {
   const code = input.value;
-  const lines = code.split("\n").length;
-  input.parentElement!.style.height = lines * 23 + "px";
-  input.closest(".editor")!.querySelector(".lines")!.textContent = Array.from(
-    { length: lines },
-    (_, i) => i + 1,
-  ).join("\n");
-  input.previousElementSibling!.innerHTML = esc(code).replace(
-    /"[^"\n]*"|\bconst\b|\b\w+(?=\()|\b\d+(?:\.\d+)?\b/g,
-    (t) => {
-      const name = t.startsWith('"')
+  const tokens =
+    /\/\/[^\n]*|"(?:\\.|[^"\\\n])*"|'(?:\\.|[^'\\\n])*'|\x60[^\x60]*\x60|\b(?:const|let|class|extends|function|return|if|else|for|of|new|true|false|undefined|number|string|await|async|this)\b|\b\w+(?=\()|\b\d+(?:\.\d+)?\b/g;
+  let cursor = 0,
+    html = "";
+  for (const match of code.matchAll(tokens)) {
+    const t = match[0],
+      i = match.index!;
+    const cls = t.startsWith("//")
+      ? "comment"
+      : /^["'\x60]/.test(t)
         ? "str"
-        : t === "const"
-          ? "keyword"
-          : /^\d/.test(t)
-            ? "num"
-            : "fn";
-      return '<span class="' + name + '">' + t + "</span>";
-    },
-  );
+        : /^\d/.test(t)
+          ? "num"
+          : code[i + t.length] === "("
+            ? "fn"
+            : "keyword";
+    html += esc(code.slice(cursor, i)) + '<span class="' + cls + '">' + esc(t) + "</span>";
+    cursor = i + t.length;
+  }
+  const lines = (html + esc(code.slice(cursor))).split("\n");
+  input.previousElementSibling!.innerHTML =
+    lines.map((line, i) => '<span class="gutter">' + (i + 1) + "</span>" + line).join("\n") +
+    "\u200b";
 }
 function record() {
-  save(current, JSON.stringify(inputs.map((input) => input.value)));
+  save(
+    "ts." + current,
+    JSON.stringify({ code: inputs.map((input) => input.value), params, config }),
+  );
 }
 function setSource(i: number, text: string) {
   inputs[i].value = text;
   paint(inputs[i]);
 }
-function parseParams(code: string) {
-  const match = code.trim().match(/^const\s+series\s*=\s*(\w+)\s*\(\s*({[\s\S]*})\s*\);?$/);
-  if (!match || match[1] !== current)
-    throw Error("Use const series = " + current + "({ seed, layers, grain, light })");
-  let p: Parameters;
-  try {
-    p = JSON.parse(
-      match[2]
-        .replace(/(\w+)\s*:/g, '"$1":')
-        .replaceAll("'", '"')
-        .replace(/,\s*([}\]])/g, "$1"),
-    );
-  } catch {
-    throw Error("Check the commas, quotes and braces in the landscape settings.");
+function fail(i: number, value: unknown) {
+  const cell = cells[i];
+  const message = cell.querySelector<HTMLElement>(".error")!;
+  message.textContent = String(value);
+  message.hidden = false;
+  cell.querySelector(".timing")!.textContent = "Error";
+  cell.classList.add("stale");
+}
+function notify(i: number, type: string, value: unknown) {
+  if (type === "error") fail(i, value);
+  if (type === "png" && value instanceof Blob && value.type === "image/png") {
+    const url = URL.createObjectURL(value);
+    download(url, "sheet");
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
   }
-  if (!Number.isInteger(p.seed) || p.seed < 0 || p.seed > 99999)
-    throw Error("Seed must be an integer from 0 to 99999.");
-  if (!Number.isInteger(p.layers) || p.layers < 2 || p.layers > 12) throw Error("Use 2–12 layers.");
-  if (typeof p.grain !== "number" || p.grain < 0 || p.grain > 1)
-    throw Error("Grain must be between 0 and 1.");
   if (
-    !Array.isArray(p.light) ||
-    p.light.length !== 3 ||
-    !p.light.every((name) => Object.hasOwn(light, name))
-  )
-    throw Error("Choose three lights from " + Object.keys(light).join(", ") + ".");
-  if (Object.keys(p).length !== 4)
-    throw Error("Supported parameters are seed, layers, grain and light.");
-  return p;
-}
-function drawGallery() {
-  const gallery = find("#out-0");
-  gallery.replaceChildren();
-  images = params.light.map((time, i) => {
-    const canvas = renderScene(params, time, i);
-    const item = document.createElement("button");
-    item.dataset.do = "view";
-    item.dataset.image = String(i);
-    item.setAttribute("aria-label", "Expand " + time);
-    item.innerHTML = "<span>" + time + "</span>" + icon("Expand");
-    item.prepend(canvas);
-    gallery.append(item);
-    return canvas;
-  });
-}
-function drawPalette(count: number) {
-  find("#out-1").innerHTML = images
-    .map(
-      (canvas, i) =>
-        `<div><span>${params.light[i]}</span><div class="colors">${swatches(canvas, count)
-          .map(
-            (hex) =>
-              `<button data-do="hex" title="Copy ${hex}" aria-label="Copy ${hex}" data-hex="${hex}" style="background:${hex}"></button>`,
-          )
-          .join("")}</div></div>`,
-    )
-    .join("");
-}
-function compare(position: number) {
-  const out = find("#out-2");
-  out.innerHTML = `<div class="compare"></div><label class="control">${params.light[0]}<input type="range" aria-label="Compare light" min="0" max="100" value="${position}">${params.light[2]}</label>`;
-  const panel = out.querySelector(".compare")!;
-  const slider = out.querySelector("input")!;
-  for (const i of [0, 2]) {
-    const canvas = document.createElement("canvas");
-    canvas.width = images[i].width;
-    canvas.height = images[i].height;
-    canvas.getContext("2d")!.drawImage(images[i], 0, 0);
-    panel.append(canvas);
-  }
-  const update = () => out.style.setProperty("--split", slider.value + "%");
-  slider.oninput = update;
-  update();
-}
-function grayscale(contrast: number) {
-  const out = find("#out-3");
-  out.replaceChildren(
-    ...images.map((image, i) => {
+    type === "preview" &&
+    value &&
+    typeof value === "object" &&
+    "images" in value &&
+    Array.isArray(value.images)
+  ) {
+    const list = value.images.slice(0, 12).filter((item) => item?.pixels instanceof ImageData);
+    if (!list.length) return;
+    labels = list.map((item) => String(item.name));
+    images = list.map(({ pixels }) => {
       const c = document.createElement("canvas");
-      c.width = image.width;
-      c.height = image.height;
-      c.setAttribute("aria-label", params.light[i] + " monochrome");
-      const ctx = c.getContext("2d")!;
-      ctx.drawImage(image, 0, 0);
-      const pixels = ctx.getImageData(0, 0, c.width, c.height),
-        data = pixels.data;
-      for (let j = 0; j < data.length; j += 4) {
-        const y = 0.2126 * data[j] + 0.7152 * data[j + 1] + 0.0722 * data[j + 2];
-        data[j] = data[j + 1] = data[j + 2] = 128 + (y - 128) * contrast;
-      }
-      ctx.putImageData(pixels, 0, 0);
+      c.width = pixels.width;
+      c.height = pixels.height;
+      c.getContext("2d")!.putImageData(pixels, 0, 0);
       return c;
-    }),
-  );
-}
-function drawSheet(gap: number) {
-  const sheet = document.createElement("canvas");
-  sheet.width = images[0].width * 3 + gap * 2;
-  sheet.height = images[0].height;
-  const ctx = sheet.getContext("2d")!;
-  ctx.fillStyle = "white";
-  ctx.fillRect(0, 0, sheet.width, sheet.height);
-  images.forEach((canvas, i) => ctx.drawImage(canvas, i * (canvas.width + gap), 0));
-  const output = find("#out-4");
-  output.innerHTML = button("sheet", "Download", "Download contact sheet", "Download PNG");
-  output.prepend(sheet);
-}
-function execute(i: number) {
-  const spec = examples[current][i];
-  if (current === "dunes" && i === 0) {
-    params = parseParams(inputs[0].value);
-    drawGallery();
-    return;
+    });
+    view("index" in value && Number.isInteger(value.index) ? Math.max(0, Number(value.index)) : 0);
   }
-  const n = argument(spec, inputs[i].value);
-  const out = find("#out-" + i);
-  if (current === "math") return graph(out, (["sine", "tangent", "rose"] as const)[i], n);
-  if (current === "web") return mount(out, i === 0 ? "step-grid" : "step-counter", spec[2], n);
-  if (!images.length || cells[0].classList.contains("stale"))
-    throw Error("Run landscape.ts first.");
-  return [drawPalette, compare, grayscale, drawSheet][i - 1](n);
 }
-function affected(i?: number) {
-  return i === undefined || (current === "dunes" && i === 0) ? files.map((_, j) => j) : [i];
+function stop() {
+  epoch++;
+  pending?.close();
+  pending = undefined;
 }
-function run(start?: number) {
-  let passed = true;
-  for (const i of affected(start)) {
+async function run(index?: number, silent = false) {
+  stop();
+  const revision = epoch;
+  const todo = index === undefined ? files.map((_, i) => i) : [index];
+  for (const i of todo) {
     const status = cells[i].querySelector(".timing")!;
-    const error = cells[i].querySelector<HTMLElement>(".error")!;
     const t = performance.now();
+    const code = inputs[i].value;
+    const number = ++sequence;
+    status.textContent = "Running…";
+    cells[i].querySelector<HTMLElement>(".error")!.hidden = true;
+    sessions[i]?.close();
+    sessions[i] = undefined;
+    results[i] = {};
     try {
-      const dispose = execute(i);
-      cleanups[i]?.();
-      cleanups[i] = dispose;
-      cells[i].classList.remove("stale");
-      error.hidden = true;
-      status.innerHTML = icon("Check") + Math.max(1, Math.round(performance.now() - t)) + " ms";
-      if (!matchMedia("(prefers-reduced-motion: reduce)").matches)
-        find("#out-" + i).animate([{ opacity: 0.54 }, { opacity: 1 }], { duration: 320 });
-    } catch (err) {
-      passed = false;
-      error.hidden = false;
-      error.textContent = (err as Error).message;
-      status.textContent = "Check code";
-      cells[i].classList.add("stale");
-      if (current === "dunes" && i === 0) break;
+      const scope = Object.assign(Object.create(null), ...results.slice(0, i));
+      const session = execute(find("#out-" + i), files[i], code, scope, params, (type, data) => {
+        if (sessions[i] === session) notify(i, type, data);
+      });
+      pending = sessions[i] = session;
+      const values = await session.ready;
+      if (revision !== epoch) return;
+      pending = undefined;
+      results[i] = values;
+      if (inputs[i].value === code) {
+        cells[i].classList.remove("stale");
+        status.innerHTML =
+          icon("Check") + "[" + number + "] " + Math.round(performance.now() - t) + " ms";
+      }
+    } catch (e) {
+      if (revision !== epoch) return;
+      pending = undefined;
+      fail(i, (e as Error).message);
+      return;
     }
   }
-  return passed;
+  if (!silent && index === undefined) toast("All cells ran");
 }
 function display(resetCode = false) {
   cells.forEach((cell, i) => {
@@ -415,119 +279,118 @@ function display(resetCode = false) {
   });
 }
 function settings(index?: number) {
-  const specs = examples[current];
-  const values: Controls = {};
-  let landscape = params;
-  if (current === "dunes") {
-    try {
-      landscape = parseParams(inputs[0].value);
-    } catch {
-      /* Keep the last valid values. */
-    }
-    const { seed, layers, grain } = landscape;
-    Object.assign(values, { seed, layers, grain });
-  } else
-    specs.forEach((spec, i) => {
-      try {
-        values[spec[2]] = argument(spec, inputs[i].value);
-      } catch {
-        values[spec[2]] = spec[3];
-      }
-    });
   configure(
-    books[current][0],
+    books[current].title,
     files,
     config,
-    values,
+    params,
     (draft, next) => {
-      const edits = new Map<number, string>();
-      if (current === "dunes") {
-        if (Object.keys(next).some((k) => next[k] !== values[k])) {
-          const raw = source(current, { ...landscape, ...next });
-          parseParams(raw);
-          edits.set(0, raw);
-        }
-      } else
-        specs.forEach((spec, i) => {
-          const key = spec[2];
-          if (next[key] === values[key]) return;
-          const raw = expression(spec, next[key]);
-          argument(spec, raw);
-          edits.set(i, raw);
-        });
+      const changed = Object.keys(next).some((k) => next[k] !== params[k]);
+      if (
+        current === "dunes" &&
+        (!Number.isInteger(next.layers) ||
+          next.layers < 2 ||
+          next.layers > 24 ||
+          next.grain < 0 ||
+          next.grain > 1)
+      )
+        throw Error("Use 2–24 layers and grain between 0 and 1.");
       const resetCode = config.display.code !== draft.display.code;
       config = draft;
-      save(current + ".config", JSON.stringify(config));
+      params = next;
+      record();
       display(resetCode);
-      edits.forEach((code, i) => {
-        setSource(i, code);
-        run(i);
-      });
-      if (edits.size) record();
-      toast("Config applied");
+      if (changed) void run();
+      else toast("Config applied");
     },
     index,
   );
 }
+function append(code = "", focus = false) {
+  const i = files.length;
+  const file = Object.keys(books[current].cells)[i] ?? "cell-" + cellId(i) + ".ts";
+  files.push(file);
+  find("#links").insertAdjacentHTML(
+    "beforeend",
+    `<a href="#cell-${i}"><span class="ts">TS</span>${file}</a>`,
+  );
+  find("#cells").insertAdjacentHTML("beforeend", cellMarkup(file, i));
+  const cell = find("#cell-" + i);
+  cells.push(cell);
+  const input = cell.querySelector("textarea")!;
+  inputs.push(input);
+  setSource(i, code);
+  bind(input, i);
+  if (focus) {
+    display();
+    record();
+    root.classList.remove("open");
+    input.focus({ preventScroll: true });
+    cell.scrollIntoView({ block: "center" });
+  }
+}
 function openBook(book: Study, reset = false) {
-  cleanups.forEach((fn) => fn?.());
-  cleanups = [];
+  stop();
+  sessions.forEach((s) => s?.close());
+  sessions = [];
+  results = [];
+  sequence = 0;
   current = book;
-  const [name, description] = books[book];
-  const specs = examples[current];
-  files = specs.map((s) => s[0]);
+  const { title, description } = books[book];
   root.dataset.book = book;
-  document.title = name + " · Astryx";
-  find("h1").textContent = name;
+  document.title = title + " · Astryx";
+  find("h1").textContent = title;
   find("#description").textContent = description;
-  find("#file").textContent = name.toLowerCase().replaceAll(" ", "-") + ".astryx";
+  find("#file").textContent = title.toLowerCase().replaceAll(" ", "-") + ".astryx";
   find('[data-do="shuffle"]').hidden = book !== "dunes";
   names.forEach((k) => find('[data-do="' + k + '"]').classList.toggle("active", k === book));
-  find("#links").innerHTML = files
-    .map((file, i) => `<a href="#cell-${i}"><span class="ts">TS</span>${file}</a>`)
-    .join("");
-  find("#cells").innerHTML = cellMarkup();
-  cells = Array.from(document.querySelectorAll<HTMLElement>("article"));
-  inputs = cells.map((c) => c.querySelector("textarea")!);
-  const code = specs.map((s) => expression(s));
-  if (book === "dunes") code[0] = source(book, initial);
+  find("#links").replaceChildren();
+  find("#cells").replaceChildren();
+  inputs = [];
+  cells = [];
+  files = [];
+  images = [];
+  let code = Object.values(books[book].cells);
+  params = { ...books[book].params };
   config = defaults();
   if (!reset) {
     try {
-      const stored = JSON.parse(read(book + ".config") ?? "null");
-      if (stored) config = validate(stored.display, stored.cells, files.length);
-      const values = JSON.parse(read(book) ?? "null");
-      if (Array.isArray(values) && values.every((v) => typeof v === "string")) {
-        if (book === "dunes" && values.length === 3) [code[0], code[1], code[4]] = values;
-        else if (values.length === code.length) Object.assign(code, values);
+      const saved = JSON.parse(read("ts." + book) ?? "null");
+      if (saved) {
+        if (
+          Array.isArray(saved.code) &&
+          saved.code.length >= code.length &&
+          saved.code.every((c: unknown) => typeof c === "string")
+        )
+          code = saved.code;
+        config = validate(saved.config.display, saved.config.cells, code.length);
+        for (const k of Object.keys(params))
+          if (Number.isFinite(saved.params[k])) params[k] = saved.params[k];
       }
     } catch {
       toast("Opened default settings");
     }
-  } else save(book + ".config", JSON.stringify(config));
-  images = [];
-  params = initial;
-  code.forEach((line, i) => setSource(i, line));
-  bind();
+  }
+  code.forEach((line) => append(line));
   display(true);
-  run();
   record();
   root.classList.remove("open");
   window.scrollTo({ top: 0, behavior: "instant" });
+  void run(undefined, true);
 }
 function view(i: number) {
   selected = (i + images.length) % images.length;
   const image = new Image();
   image.src = images[selected].toDataURL();
-  image.alt = params.light[selected];
+  image.alt = labels[selected];
   find("#large").replaceChildren(image);
-  find("#viewer strong").textContent = books[current][0] + " / " + image.alt;
-  find(".switch span").textContent = selected + 1 + " / 3";
+  find("#viewer strong").textContent = books[current].title + " / " + image.alt;
+  find(".switch span").textContent = selected + 1 + " / " + images.length;
   if (!viewer.open) viewer.showModal();
 }
-function download(canvas: HTMLCanvasElement, name: string) {
+function download(url: string, name: string) {
   const a = document.createElement("a");
-  a.href = canvas.toDataURL();
+  a.href = url;
   a.download = current + "-" + params.seed + "-" + name + ".png";
   a.click();
 }
@@ -542,36 +405,32 @@ async function copy(text: string) {
 function switchTheme(dark: boolean) {
   document.documentElement.classList.toggle("night", dark);
   find('[data-do="theme"]').innerHTML = icon(dark ? "Sun" : "Moon");
+  sessions.forEach((s) => s?.port.postMessage({ dark }));
   save("theme", dark ? "dark" : "light");
 }
-function bind() {
-  // Keep the rendered controls, source and Config in sync without remounting the output.
-  cells.forEach((cell, i) => {
-    cell.querySelector(".out")!.addEventListener("input", (event) => {
-      const slider = event.target;
-      if (
-        !(slider instanceof HTMLInputElement) ||
-        slider.type !== "range" ||
-        cell.classList.contains("stale")
-      )
-        return;
-      setSource(i, expression(examples[current][i], slider.valueAsNumber));
-      record();
-    });
-  });
-  inputs.forEach((input, i) => {
-    input.oninput = () => {
-      paint(input);
-      record();
-      for (const index of affected(i)) {
-        cells[index].classList.add("stale");
-        cells[index].querySelector(".timing")!.textContent = "Edited";
+function bind(input: HTMLTextAreaElement, i: number) {
+  input.oninput = () => {
+    paint(input);
+    record();
+    cells[i].classList.add("stale");
+    cells[i].querySelector(".timing")!.textContent = "Edited";
+  };
+  input.onscroll = () => {
+    input.previousElementSibling!.scrollLeft = input.scrollLeft;
+  };
+  input.onkeydown = (e) => {
+    if (e.ctrlKey || e.metaKey || e.shiftKey) return;
+    if (e.key === "Tab" || e.key === "Enter") {
+      e.preventDefault();
+      const line = input.value.slice(0, input.selectionStart).split("\n").pop()!;
+      const indent = line.match(/^ */)![0] + (/[({[]\s*$/.test(line) ? "  " : "");
+      const text = e.key === "Tab" ? "  " : "\n" + indent;
+      if (!document.execCommand("insertText", false, text)) {
+        input.setRangeText(text, input.selectionStart, input.selectionEnd, "end");
+        input.dispatchEvent(new Event("input"));
       }
-    };
-    input.onscroll = () => {
-      input.previousElementSibling!.scrollLeft = input.scrollLeft;
-    };
-  });
+    }
+  };
 }
 root.onclick = (e) => {
   const target = e.target as HTMLElement;
@@ -600,7 +459,8 @@ root.onclick = (e) => {
       break;
     case "reset":
       find<HTMLDialogElement>("#help").close();
-      openBook(current, true);
+      if (confirm("Restore all original cells and discard your edits in this notebook?"))
+        openBook(current, true);
       break;
     case "settings":
       settings();
@@ -608,16 +468,44 @@ root.onclick = (e) => {
     case "override":
       settings(i);
       break;
-    case "shuffle":
-      setSource(0, source(current, { ...params, seed: Math.floor(Math.random() * 10000) }));
+    case "add":
+      append("", true);
+      break;
+    case "remove": {
+      if (inputs[i].value && !confirm("Delete this code cell?")) return;
+      stop();
+      inputs.splice(i, 1);
+      const next: typeof config.cells = {};
+      for (const [id, val] of Object.entries(config.cells)) {
+        if (Number(id) !== i + 1) next[cellId(Number(id) - 1 - (Number(id) > i + 1 ? 1 : 0))] = val;
+      }
+      config.cells = next;
       record();
-      run();
+      openBook(current);
+      break;
+    }
+    case "restore": {
+      const original = books[current].cells[files[i]];
+      if (
+        original !== inputs[i].value &&
+        confirm("Restore the original code for " + files[i] + "?")
+      ) {
+        setSource(i, original);
+        record();
+        void run(i);
+      }
+      break;
+    }
+    case "shuffle":
+      params.seed = Math.floor(Math.random() * 10000);
+      record();
+      void run();
       break;
     case "all":
-      if (run()) toast("All cells ran");
+      void run();
       break;
     case "run":
-      if (run(i)) toast(files[i] + " ran");
+      void run(i);
       break;
     case "copy":
       void copy(inputs[i].value);
@@ -640,13 +528,7 @@ root.onclick = (e) => {
       btn.closest("dialog")!.close();
       break;
     case "download":
-      download(images[selected], params.light[selected]);
-      break;
-    case "sheet":
-      download(find<HTMLCanvasElement>("#out-4 canvas"), "sheet");
-      break;
-    case "hex":
-      void copy(btn.dataset.hex!);
+      download(images[selected].toDataURL(), labels[selected]);
       break;
   }
 };
@@ -665,7 +547,11 @@ document.onkeydown = (e) => {
     run();
   } else if (e.shiftKey && index >= 0) {
     e.preventDefault();
-    run(index);
+    void run(index);
+    if (inputs[index + 1] && !cells[index + 1].classList.contains("folded")) {
+      inputs[index + 1].focus({ preventScroll: true });
+      cells[index + 1].scrollIntoView({ block: "nearest" });
+    }
   }
 };
 switchTheme(read("theme") === "dark");

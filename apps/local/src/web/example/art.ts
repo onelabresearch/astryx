@@ -33,7 +33,14 @@ function generator(seed: number) {
   };
 }
 
-export function renderScene(params: Parameters, time: Light, index: number) {
+export function renderScene(
+  params: Parameters,
+  time: Light,
+  index: number,
+  shape: (x: number, phase: number) => number,
+) {
+  if (!Number.isInteger(params.layers) || params.layers < 2 || params.layers > 24)
+    throw Error("Use 2–24 layers.");
   const canvas = document.createElement("canvas");
   canvas.width = 960;
   canvas.height = 880;
@@ -96,14 +103,11 @@ export function renderScene(params: Parameters, time: Light, index: number) {
       const x = px / width;
       const dx = x - peak;
       let ridge =
-        base -
-        amplitude * Math.exp((-dx * dx) / (0.038 + depth * 0.038)) +
-        0.032 * Math.sin(x * 6 + phase) +
-        0.015 * Math.cos(x * 9 + phase);
+        base - amplitude * Math.exp((-dx * dx) / (0.038 + depth * 0.038)) + shape(x, phase);
       if (depth < 0.38) {
         ridge += 0.006 * rough(x * 42 + layer * 80) + 0.012 * rough(x * 13 + layer * 31);
       }
-      const start = Math.round(ridge * height);
+      const start = Math.max(0, Math.round(ridge * height));
       const end = horizon[px];
       if (start >= end) continue;
       horizon[px] = start;
@@ -129,25 +133,5 @@ export function renderScene(params: Parameters, time: Light, index: number) {
   }
   ctx.putImageData(pixels, 0, 0);
   canvas.setAttribute("aria-label", time + " dunes");
-  return canvas;
-}
-
-export function swatches(canvas: HTMLCanvasElement, count: number) {
-  const ctx = canvas.getContext("2d")!;
-  return Array.from({ length: count }, (_, i) => {
-    const y = Math.floor((0.07 + (0.86 * i) / (count - 1)) * canvas.height);
-    const data = ctx.getImageData(380, y, 32, 16).data;
-    return (
-      "#" +
-      [0, 1, 2]
-        .map((channel) => {
-          let sum = 0;
-          for (let j = channel; j < data.length; j += 4) sum += data[j];
-          return Math.round(sum / 512)
-            .toString(16)
-            .padStart(2, "0");
-        })
-        .join("")
-    );
-  });
+  return { name: time, pixels };
 }
