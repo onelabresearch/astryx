@@ -23,7 +23,15 @@ Open [localhost:7331](http://localhost:7331). Use trusted local code. TypeScript
 
 ## Shared editor
 
-Open [the interactive example](http://localhost:7331/example/) on the local host or open the Astro homepage. Edit the inputs to the landscape, palette and contact sheet functions, or use Parameters. These examples run a limited set of expressions in the browser and save changes locally. Use the workspace editor for general TypeScript execution.
+Open the Astro homepage or the packaged host’s examples. These run a limited set of expressions and store changes in this browser. General TypeScript execution uses the local workspace editor.
+
+- [Dune studies](http://localhost:7331/example/?book=dunes) generates a gallery, palette, split comparison, monochrome study and downloadable contact sheet.
+- [Math playground](http://localhost:7331/example/?book=math) plots sine waves, tangents and polar roses with live sliders.
+- [Web components](http://localhost:7331/example/?book=web) mounts a step sequencer and a counter. Play starts audio. Switching notebooks stops playback.
+
+In the examples, open **Config** beside **Run all**. Edit output size, code visibility and parameters in Settings or `astryx.toml`. Use the resize icon on a cell to override output dimensions and **Use defaults** to remove its override. Display changes preserve mounted outputs. The TOML view represents this browser's demo state.
+
+In the local editor, **Config** shows the normalized legacy settings. Apply writes HTML preview width and height to the existing numeric fields in the notebook’s `[preview]` table. Other settings remain file edits.
 
 The [Astro editor](apps/website/src/pages/editor.astro) loads notebooks through the local Bun API. Switch notebooks in the picker. The same build serves every notebook at [localhost:7331/editor/](http://localhost:7331/editor/). Notebook authors need only the installed package and Bun.
 

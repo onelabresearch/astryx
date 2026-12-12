@@ -1,6 +1,7 @@
 #!/usr/bin/env bun
 import { existsSync, mkdirSync, readdirSync, statSync } from "node:fs";
 import { join, resolve, sep } from "node:path";
+import { resizePreview } from "./preview";
 import { normalizeConfig } from "@astryx/core/config";
 import type { Cell, Notebook, NotebookSummary } from "@astryx/core/model";
 import { parseAstryx } from "@astryx/core/parse";
@@ -176,6 +177,30 @@ const server = Bun.serve({
 
         if (req.method === "GET") {
           return Response.json({ notebook: await loadNotebook(name) });
+        }
+
+        if (req.method === "PATCH") {
+          if (!listNotebooks().some((entry) => entry.name === name)) return jsonError("Unknown notebook", 404);
+          const { width, height, previous } = await req.json() as {
+            width: number; height: number; previous: { width: number; height: number };
+          };
+          if (![width, height].every((n) => Number.isInteger(n) && n >= 100 && n <= 4096)) {
+            return jsonError("Use whole pixels from 100 to 4096.", 400);
+          }
+          const path = safeJoin(notebooksRoot, name, "astryx.toml");
+          const original = await readText(path);
+          const before = normalizeConfig(original).preview;
+          if (before.width !== previous?.width || before.height !== previous?.height) {
+            return jsonError("Preview changed on disk. Reopen the notebook.", 409);
+          }
+          let source: string;
+          try {
+            source = resizePreview(original, width, height);
+          } catch (err) {
+            return jsonError(err, 400);
+          }
+          await writeText(path, source);
+          return Response.json({ width, height });
         }
 
         if (req.method === "PUT") {

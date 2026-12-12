@@ -16,7 +16,7 @@ export const light = {
   Ember: ["#74232c", "#ff9554", "#ffdf92", "#ff7f41", "#db4225", "#8d2026", "#481429", "#200e19"],
 };
 export type Light = keyof typeof light;
-export type Study = "dunes" | "peaks" | "waves";
+
 export type Parameters = { seed: number; layers: number; grain: number; light: Light[] };
 type RGB = number[];
 function rgb(hex: string) {
@@ -33,7 +33,7 @@ function generator(seed: number) {
   };
 }
 
-export function renderScene(kind: Study, params: Parameters, time: Light, index: number) {
+export function renderScene(params: Parameters, time: Light, index: number) {
   const canvas = document.createElement("canvas");
   canvas.width = 960;
   canvas.height = 880;
@@ -100,13 +100,7 @@ export function renderScene(kind: Study, params: Parameters, time: Light, index:
         amplitude * Math.exp((-dx * dx) / (0.038 + depth * 0.038)) +
         0.032 * Math.sin(x * 6 + phase) +
         0.015 * Math.cos(x * 9 + phase);
-      if (kind === "peaks") {
-        ridge -= 0.055;
-        for (let scale = 5; scale < 650; scale *= 2)
-          ridge += (rough(450 * layer + x * scale) * 0.53) / scale;
-      } else if (kind === "waves") {
-        ridge = base + amplitude * 0.42 * Math.cos(8 * x + phase) + 0.02 * Math.sin(x * 14 + phase);
-      } else if (depth < 0.38) {
+      if (depth < 0.38) {
         ridge += 0.006 * rough(x * 42 + layer * 80) + 0.012 * rough(x * 13 + layer * 31);
       }
       const start = Math.round(ridge * height);
@@ -117,13 +111,9 @@ export function renderScene(kind: Study, params: Parameters, time: Light, index:
         const distance = (py - start) / height;
         const offset = (py * width + px) * 4;
         const slope = flip * dx + distance * (1.75 - depth * 0.4) + Math.sin(distance * 15) * 0.056;
-        const shade =
-          kind === "waves"
-            ? 0.56 + 0.39 * Math.sin(distance * 27 + x * 2)
-            : Math.min(1, Math.max(0, 0.5 - slope * 54));
+        const shade = Math.min(1, Math.max(0, 0.5 - slope * 54));
         const edge = Math.exp(-distance * 13);
-        const ripple =
-          Math.sin(260 * distance + phase + px * 0.025) * edge * (kind === "waves" ? 7 : 1.4);
+        const ripple = Math.sin(260 * distance + phase + px * 0.025) * edge * 1.4;
         for (let c = 0; c < 3; c++) {
           const lit = face[c] + (highlight[c] - face[c]) * edge;
           data[offset + c] = lit + shade * (shadow[c] - lit) + ripple;
@@ -138,7 +128,7 @@ export function renderScene(kind: Study, params: Parameters, time: Light, index:
     data[i + 2] += grain;
   }
   ctx.putImageData(pixels, 0, 0);
-  canvas.setAttribute("aria-label", time + " " + kind);
+  canvas.setAttribute("aria-label", time + " dunes");
   return canvas;
 }
 

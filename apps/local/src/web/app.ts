@@ -1,3 +1,4 @@
+import { stringify } from "smol-toml";
 import type { Cell, Notebook, Section } from "@astryx/core/model";
 import type { CellCheckResult, CellRunResult, RunOutput } from "@astryx/core/run";
 import { extFromFilename, serializeAstryx } from "@astryx/core/parse";
@@ -493,10 +494,24 @@ function render() {
           <a class="example-link" href="/example/" target="_blank" rel="noopener">Example</a>
           ${state.message ? `<span class="message">${escapeHtml(state.message)}</span>` : ""}
           ${state.error ? `<span class="error-message">${escapeHtml(state.error)}</span>` : ""}
+          <button id="config-button">Config</button>
           <button id="save-button">Save</button>
         </div>
       </header>
 
+      <dialog id="local-settings">
+        <form>
+          <strong>Notebook config</strong>
+          <p>HTML preview size in pixels</p>
+          <div class="row">
+            <label>Width<input type="number" name="width" min="100" max="4096" required></label>
+            <label>Height<input type="number" name="height" min="100" max="4096" required></label>
+          </div>
+          <details><summary>Current settings · astryx.toml</summary><pre></pre></details>
+          <p class="error-message" role="alert"></p>
+          <div class="row"><button type="button">Cancel</button><button type="submit">Apply</button></div>
+        </form>
+      </dialog>
       <aside class="outline">
         ${renderOutline()}
       </aside>
@@ -507,6 +522,47 @@ function render() {
       </main>
     </div>
   `;
+
+  const notebook = state.notebook;
+  const dialog = document.querySelector<HTMLDialogElement>("#local-settings")!;
+  const form = dialog.querySelector("form")!;
+  const error = form.querySelector("[role=alert]")!;
+  document.querySelector<HTMLButtonElement>("#config-button")!.onclick = () => {
+    form.querySelector<HTMLInputElement>("[name=width]")!.value = String(notebook.config.preview.width);
+    form.querySelector<HTMLInputElement>("[name=height]")!.value = String(notebook.config.preview.height);
+    form.querySelector("pre")!.textContent = stringify({ ...notebook.config });
+    error.textContent = "";
+    dialog.showModal();
+  };
+  form.querySelector("button")!.onclick = () => dialog.close();
+  form.onsubmit = async (event) => {
+    event.preventDefault();
+    const fields = new FormData(form);
+    const width = Number(fields.get("width"));
+    const height = Number(fields.get("height"));
+    const submit = form.querySelector<HTMLButtonElement>("[type=submit]")!;
+    submit.disabled = true;
+    try {
+      const response = await fetch("/api/notebook/" + encodeURIComponent(notebook.name), {
+        method: "PATCH",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ width, height, previous: notebook.config.preview }),
+      });
+      if (!response.ok) throw Error((await response.json()).error);
+      notebook.config.preview = { width, height };
+      if (notebook === state.notebook) {
+        app.querySelectorAll<HTMLIFrameElement>(".cell-frame").forEach((frame) => {
+          frame.width = String(width);
+          frame.height = String(height);
+        });
+      }
+      dialog.close();
+    } catch (err) {
+      error.textContent = (err as Error).message;
+    } finally {
+      submit.disabled = false;
+    }
+  };
 
   document.querySelector<HTMLButtonElement>("#save-button")?.addEventListener("click", () => {
     void saveNotebook();

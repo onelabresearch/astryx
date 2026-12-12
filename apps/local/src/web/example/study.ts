@@ -19,9 +19,16 @@ import {
   ChevronRight,
   CloudCheck,
 } from "lucide";
-import { light, renderScene, swatches, type Parameters, type Study } from "./art";
+import { light, renderScene, swatches, type Parameters } from "./art";
 
+import { configure, defaults, validate, cellId, type Controls } from "./config";
+import { graph } from "./graphs";
+import { mount } from "./components";
+import { Scaling, ChartSpline, Blocks } from "lucide";
 const glyphs = {
+  Scaling,
+  ChartSpline,
+  Blocks,
   PanelLeft,
   Notebook,
   SlidersHorizontal,
@@ -56,13 +63,71 @@ function button(action: string, glyph: Icon, label: string, caption = "") {
 const books = {
   dunes: [
     "Dune studies",
-    "A study of light and texture across three procedurally generated landscapes.",
+    "Generate three desert prints, sample their colors and compare the light.",
   ],
-  peaks: ["Alpine light", "Layered ridgelines under three different skies."],
-  waves: ["Tidal forms", "Color and rhythm in a series of overlapping waves."],
+  math: ["Math playground", "Move the sliders to explore frequency, slope and polar curves."],
+  web: [
+    "Web components",
+    "Play a loop and try a counter. Each custom element manages its own state.",
+  ],
 };
+type Study = keyof typeof books;
 const names = Object.keys(books) as Study[];
-const files = ["landscape.ts", "palette.ts", "contact-sheet.ts"];
+type Spec = [
+  file: string,
+  prefix: string,
+  key: string,
+  value: number,
+  min: number,
+  max: number,
+  step: number,
+];
+const examples: Record<Study, Spec[]> = {
+  dunes: [
+    ["landscape.ts", "", "seed", 42, 0, 99999, 1],
+    ["palette.ts", "const colors = palette(series, ", "count", 6, 2, 10, 1],
+    ["compare.ts", "const split = compare(series, ", "position", 50, 0, 100, 1],
+    ["contrast.ts", "const prints = grayscale(series, ", "contrast", 1.2, 0, 3, 0.1],
+    ["contact-sheet.ts", "const sheet = contactSheet(series, ", "gap", 12, 0, 120, 1],
+  ],
+  math: [
+    ["sine.ts", "const wave = sine(", "frequency", 2, 1, 6, 1],
+    ["tangent.ts", "const line = tangent(", "point", 1, -2, 2, 0.05],
+    ["rose.ts", "const curve = rose(", "factor", 5, 1, 10, 1],
+  ],
+  web: [
+    ["sequencer.ts", 'mount("step-grid", ', "tempo", 108, 50, 200, 1],
+    ["counter.ts", 'mount("step-counter", ', "start", 8, 0, 24, 1],
+  ],
+};
+const initial: Parameters = {
+  seed: 42,
+  layers: 6,
+  grain: 0.18,
+  light: ["Dawn", "Dusk", "Midnight"],
+};
+function expression(spec: Spec, value = spec[3]) {
+  return spec[1] + "{ " + spec[2] + ": " + value + " })";
+}
+function argument(spec: Spec, code: string) {
+  const [, prefix, key, , min, max, step] = spec;
+  const compact = code.replace(/\s+/g, "").replace(/;$/, "");
+  const start = prefix.replace(/\s+/g, "") + "{" + key + ":";
+  const token = compact.slice(start.length, -2);
+  if (
+    !compact.startsWith(start) ||
+    !compact.endsWith("})") ||
+    !/^[-+]?(?:\d+\.?\d*|\.\d+)$/.test(token)
+  )
+    throw Error("Use " + expression(spec));
+  const n = Number(token);
+  if (n < min || n > max || Math.abs(n / step - Math.round(n / step)) > 1e-7)
+    throw Error("Use " + key + " from " + min + " to " + max + " in steps of " + step + ".");
+  return n;
+}
+let files: string[] = [];
+let config = defaults();
+let cleanups: (void | (() => void))[] = [];
 const root = document.querySelector<HTMLElement>("#study")!;
 const find = <T extends HTMLElement = HTMLElement>(query: string) =>
   document.querySelector<T>(query)!;
@@ -86,23 +151,6 @@ function source(kind: Study, params: Parameters) {
   light: ${JSON.stringify(params.light).replaceAll('","', '", "')}
 })`;
 }
-function defaults(kind: Study) {
-  const params: Parameters = {
-    seed: 42,
-    layers: 6,
-    grain: 0.18,
-    light: ["Dawn", "Dusk", "Midnight"],
-  };
-  if (kind === "peaks")
-    Object.assign(params, { seed: 361, layers: 8, light: ["Mist", "Dawn", "Dusk"] });
-  if (kind === "waves")
-    Object.assign(params, { seed: 98, layers: 7, light: ["Midnight", "Mist", "Ember"] });
-  return [
-    source(kind, params),
-    "const colors = palette(series, { count: 6 })",
-    "const sheet = contactSheet(series, { gap: 12 })",
-  ];
-}
 let current: Study = "dunes";
 let params: Parameters;
 let images: HTMLCanvasElement[] = [];
@@ -110,28 +158,30 @@ let selected = 0;
 
 const esc = (s: string) =>
   s.replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll(">", "&gt;");
-const cellMarkup = files
-  .map(
-    (file, i) => `
+function cellMarkup() {
+  return files
+    .map(
+      (file, i) => `
 <article id="cell-${i}" data-index="${i}">
  <header>
   ${button("run", "Play", "Run " + file)} <span class="ts">TS</span>${file}
   <span class="timing"></span>
-  ${button("copy", "Copy", "Copy code")}${button("fold", "ChevronDown", "Toggle code")}
+  ${button("override", "Scaling", "Output settings for " + file)}${button("copy", "Copy", "Copy code")}${button("fold", "ChevronDown", "Toggle code")}
  </header>
  <div class="editor"><pre class="lines" aria-hidden="true"></pre><div class="code"><pre aria-hidden="true"></pre><textarea autocapitalize="off" autocorrect="off" autocomplete="off" spellcheck="false" wrap="off" aria-label="Edit ${file}"></textarea></div></div>
  <div class="error" role="alert" hidden></div>
  <section class="out" id="out-${i}"></section>
 </article>`,
-  )
-  .join("");
+    )
+    .join("");
+}
 root.innerHTML = `
 <aside>
   <div class="logo"><span class="astryx-mark" aria-hidden="true"></span>Astryx ${button("panel", "PanelLeft", "Close sidebar")}</div>
   <nav><h2>Notebooks</h2>
-  ${names.map((k) => button(k, "Notebook", books[k][0], books[k][0])).join("")}
+  ${names.map((k) => button(k, k === "math" ? "ChartSpline" : k === "web" ? "Blocks" : "Notebook", books[k][0], books[k][0])).join("")}
   <h2>Cells</h2>
-  ${files.map((file, i) => `<a href="#cell-${i}"><span class="ts">TS</span>${file}</a>`).join("")}</nav>
+  <div id="links"></div></nav>
   <footer>${button("keys", "Keyboard", "Keyboard shortcuts", "Shortcuts")}${button("theme", "Moon", "Switch theme")}</footer>
 </aside>
 <button id="scrim" data-do="panel" aria-label="Dismiss sidebar"></button>
@@ -139,29 +189,27 @@ root.innerHTML = `
  <div class="bar">
   <button data-do="panel" aria-label="Open sidebar" title="Open sidebar"><span class="astryx-mark" aria-hidden="true"></span></button><span class="crumb">Notebooks</span><span class="slash">/</span><span id="file"></span>
   <span id="saved" title="Changes saved in this browser">${icon("CloudCheck")} Saved</span>
-  ${button("settings", "SlidersHorizontal", "Parameters", "<span>Parameters</span>")}
+  ${button("settings", "SlidersHorizontal", "Config", "<span>Config</span>")}
   ${button("all", "Play", "Run all cells", "Run all")}
  </div>
  <main>
   <div class="heading"><h1></h1>${button("shuffle", "Dices", "Randomize seed", "Shuffle")}</div>
   <p id="description"></p>
-  <div id="settings" hidden></div>
-  ${cellMarkup}
+  <div id="cells"></div>
  </main>
 </div>
-<dialog id="viewer"><header><strong></strong>${button("download", "Download", "Save PNG")}${button("close", "X", "Close preview")}</header>
+<dialog id="config"></dialog><dialog id="viewer"><header><strong></strong>${button("download", "Download", "Save PNG")}${button("close", "X", "Close preview")}</header>
 <div id="large"></div>
 <div class="switch">${button("prev", "ChevronLeft", "Previous image")}<span></span>${button("next", "ChevronRight", "Next image")}</div>
 </dialog>
 <dialog id="help"><header><strong>Shortcuts</strong>${button("close", "X", "Close shortcuts")}</header>
 <p>Run focused cell <kbd>Shift + Enter</kbd></p><p>Run all cells <kbd>⌘ / Ctrl + Enter</kbd></p><p>Browse preview <kbd>← / →</kbd></p><p>Close preview <kbd>Esc</kbd></p>
-<p class="note">This browser example accepts the three shown functions. Edit their arguments or use Parameters. Changes stay in this browser.</p>
+<p class="note">Edit the arguments shown or open Config. This demo saves your changes in this browser. Use the local editor for general TypeScript.</p>
 ${button("reset", "RotateCcw", "Restore example", "Restore current example")}</dialog>
 <div role="status" id="toast"></div>`;
-const cells = Array.from(document.querySelectorAll<HTMLElement>("article"));
-const inputs = cells.map((cell) => cell.querySelector("textarea")!);
+let cells: HTMLElement[] = [];
+let inputs: HTMLTextAreaElement[] = [];
 const viewer = find<HTMLDialogElement>("#viewer");
-const settings = find("#settings");
 let timeout = 0;
 function toast(message: string) {
   const target = find("#toast");
@@ -233,7 +281,7 @@ function drawGallery() {
   const gallery = find("#out-0");
   gallery.replaceChildren();
   images = params.light.map((time, i) => {
-    const canvas = renderScene(current, params, time, i);
+    const canvas = renderScene(params, time, i);
     const item = document.createElement("button");
     item.dataset.do = "view";
     item.dataset.image = String(i);
@@ -244,13 +292,7 @@ function drawGallery() {
     return canvas;
   });
 }
-function drawPalette() {
-  const m = inputs[1].value
-    .trim()
-    .match(/^const\s+colors\s*=\s*palette\(\s*series\s*,\s*{\s*count:\s*(\d+)\s*}\s*\);?$/);
-  if (!m || Number(m[1]) < 2 || Number(m[1]) > 10)
-    throw Error("Set count from 2 to 10 in palette(series, { count: 6 }).");
-  const count = Number(m[1]);
+function drawPalette(count: number) {
   find("#out-1").innerHTML = images
     .map(
       (canvas, i) =>
@@ -263,13 +305,44 @@ function drawPalette() {
     )
     .join("");
 }
-function drawSheet() {
-  const m = inputs[2].value
-    .trim()
-    .match(/^const\s+sheet\s*=\s*contactSheet\(\s*series\s*,\s*{\s*gap:\s*(\d+)\s*}\s*\);?$/);
-  if (!m || Number(m[1]) > 120)
-    throw Error("Set gap from 0 to 120 in contactSheet(series, { gap: 12 }).");
-  const gap = Number(m[1]);
+function compare(position: number) {
+  const out = find("#out-2");
+  out.innerHTML = `<div class="compare"></div><label class="control">${params.light[0]}<input type="range" aria-label="Compare light" min="0" max="100" value="${position}">${params.light[2]}</label>`;
+  const panel = out.querySelector(".compare")!;
+  const slider = out.querySelector("input")!;
+  for (const i of [0, 2]) {
+    const canvas = document.createElement("canvas");
+    canvas.width = images[i].width;
+    canvas.height = images[i].height;
+    canvas.getContext("2d")!.drawImage(images[i], 0, 0);
+    panel.append(canvas);
+  }
+  const update = () => out.style.setProperty("--split", slider.value + "%");
+  slider.oninput = update;
+  update();
+}
+function grayscale(contrast: number) {
+  const out = find("#out-3");
+  out.replaceChildren(
+    ...images.map((image, i) => {
+      const c = document.createElement("canvas");
+      c.width = image.width;
+      c.height = image.height;
+      c.setAttribute("aria-label", params.light[i] + " monochrome");
+      const ctx = c.getContext("2d")!;
+      ctx.drawImage(image, 0, 0);
+      const pixels = ctx.getImageData(0, 0, c.width, c.height),
+        data = pixels.data;
+      for (let j = 0; j < data.length; j += 4) {
+        const y = 0.2126 * data[j] + 0.7152 * data[j + 1] + 0.0722 * data[j + 2];
+        data[j] = data[j + 1] = data[j + 2] = 128 + (y - 128) * contrast;
+      }
+      ctx.putImageData(pixels, 0, 0);
+      return c;
+    }),
+  );
+}
+function drawSheet(gap: number) {
   const sheet = document.createElement("canvas");
   sheet.width = images[0].width * 3 + gap * 2;
   sheet.height = images[0].height;
@@ -277,29 +350,38 @@ function drawSheet() {
   ctx.fillStyle = "white";
   ctx.fillRect(0, 0, sheet.width, sheet.height);
   images.forEach((canvas, i) => ctx.drawImage(canvas, i * (canvas.width + gap), 0));
-  const output = find("#out-2");
+  const output = find("#out-4");
   output.innerHTML = button("sheet", "Download", "Download contact sheet", "Download PNG");
   output.prepend(sheet);
 }
-function run(start = 0) {
-  const jobs = [
-    () => {
-      params = parseParams(inputs[0].value);
-      drawGallery();
-      fillSettings();
-    },
-    drawPalette,
-    drawSheet,
-  ];
+function execute(i: number) {
+  const spec = examples[current][i];
+  if (current === "dunes" && i === 0) {
+    params = parseParams(inputs[0].value);
+    drawGallery();
+    return;
+  }
+  const n = argument(spec, inputs[i].value);
+  const out = find("#out-" + i);
+  if (current === "math") return graph(out, (["sine", "tangent", "rose"] as const)[i], n);
+  if (current === "web") return mount(out, i === 0 ? "step-grid" : "step-counter", spec[2], n);
+  if (!images.length || cells[0].classList.contains("stale"))
+    throw Error("Run landscape.ts first.");
+  return [drawPalette, compare, grayscale, drawSheet][i - 1](n);
+}
+function affected(i?: number) {
+  return i === undefined || (current === "dunes" && i === 0) ? files.map((_, j) => j) : [i];
+}
+function run(start?: number) {
   let passed = true;
-  for (const i of start === 0 ? [0, 1, 2] : [start]) {
+  for (const i of affected(start)) {
     const status = cells[i].querySelector(".timing")!;
     const error = cells[i].querySelector<HTMLElement>(".error")!;
     const t = performance.now();
     try {
-      if (i && (!images.length || cells[0].classList.contains("stale")))
-        throw Error("Run landscape.ts first.");
-      jobs[i]();
+      const dispose = execute(i);
+      cleanups[i]?.();
+      cleanups[i] = dispose;
       cells[i].classList.remove("stale");
       error.hidden = true;
       status.innerHTML = icon("Check") + Math.max(1, Math.round(performance.now() - t)) + " ms";
@@ -311,54 +393,127 @@ function run(start = 0) {
       error.textContent = (err as Error).message;
       status.textContent = "Check code";
       cells[i].classList.add("stale");
-      if (i === 0) break;
+      if (current === "dunes" && i === 0) break;
     }
   }
   return passed;
 }
-function fillSettings() {
-  settings.innerHTML = `<label>Seed<input type="number" id="seed" value="${params.seed}" min="0" max="99999" required></label>
-    <label>Layers<input type="number" id="layers" value="${params.layers}" min="2" max="12" required></label>
-    <label>Grain<input type="number" id="grain" value="${params.grain}" step="any" min="0" max="1" required></label>
-    ${button("apply", "Check", "Apply parameters", "Apply")}`;
+function display(resetCode = false) {
+  cells.forEach((cell, i) => {
+    const local = config.cells[cellId(i)];
+    const { width, height } = { ...config.display, ...local };
+    const out = find("#out-" + i);
+    out.style.width = typeof width === "number" ? width + "px" : width;
+    out.style.height = typeof height === "number" ? height + "px" : height;
+    cell.querySelector("[data-do=override]")!.classList.toggle("active", !!local);
+    if (resetCode) {
+      cell.classList.toggle("folded", !config.display.code);
+      cell
+        .querySelector("[data-do=fold]")!
+        .setAttribute("aria-expanded", String(config.display.code));
+    }
+  });
+}
+function settings(index?: number) {
+  const specs = examples[current];
+  const values: Controls = {};
+  let landscape = params;
+  if (current === "dunes") {
+    try {
+      landscape = parseParams(inputs[0].value);
+    } catch {
+      /* Keep the last valid values. */
+    }
+    const { seed, layers, grain } = landscape;
+    Object.assign(values, { seed, layers, grain });
+  } else
+    specs.forEach((spec, i) => {
+      try {
+        values[spec[2]] = argument(spec, inputs[i].value);
+      } catch {
+        values[spec[2]] = spec[3];
+      }
+    });
+  configure(
+    books[current][0],
+    files,
+    config,
+    values,
+    (draft, next) => {
+      const edits = new Map<number, string>();
+      if (current === "dunes") {
+        if (Object.keys(next).some((k) => next[k] !== values[k])) {
+          const raw = source(current, { ...landscape, ...next });
+          parseParams(raw);
+          edits.set(0, raw);
+        }
+      } else
+        specs.forEach((spec, i) => {
+          const key = spec[2];
+          if (next[key] === values[key]) return;
+          const raw = expression(spec, next[key]);
+          argument(spec, raw);
+          edits.set(i, raw);
+        });
+      const resetCode = config.display.code !== draft.display.code;
+      config = draft;
+      save(current + ".config", JSON.stringify(config));
+      display(resetCode);
+      edits.forEach((code, i) => {
+        setSource(i, code);
+        run(i);
+      });
+      if (edits.size) record();
+      toast("Config applied");
+    },
+    index,
+  );
 }
 function openBook(book: Study, reset = false) {
+  cleanups.forEach((fn) => fn?.());
+  cleanups = [];
   current = book;
   const [name, description] = books[book];
+  const specs = examples[current];
+  files = specs.map((s) => s[0]);
+  root.dataset.book = book;
   document.title = name + " · Astryx";
   find("h1").textContent = name;
   find("#description").textContent = description;
   find("#file").textContent = name.toLowerCase().replaceAll(" ", "-") + ".astryx";
+  find('[data-do="shuffle"]').hidden = book !== "dunes";
   names.forEach((k) => find('[data-do="' + k + '"]').classList.toggle("active", k === book));
-  const saved = read(current);
-  let code = defaults(current);
-  if (saved && !reset) {
+  find("#links").innerHTML = files
+    .map((file, i) => `<a href="#cell-${i}"><span class="ts">TS</span>${file}</a>`)
+    .join("");
+  find("#cells").innerHTML = cellMarkup();
+  cells = Array.from(document.querySelectorAll<HTMLElement>("article"));
+  inputs = cells.map((c) => c.querySelector("textarea")!);
+  const code = specs.map((s) => expression(s));
+  if (book === "dunes") code[0] = source(book, initial);
+  config = defaults();
+  if (!reset) {
     try {
-      const values: unknown = JSON.parse(saved);
-      if (
-        Array.isArray(values) &&
-        values.length === inputs.length &&
-        values.every((v) => typeof v === "string")
-      )
-        code = values;
+      const stored = JSON.parse(read(book + ".config") ?? "null");
+      if (stored) config = validate(stored.display, stored.cells, files.length);
+      const values = JSON.parse(read(book) ?? "null");
+      if (Array.isArray(values) && values.every((v) => typeof v === "string")) {
+        if (book === "dunes" && values.length === 3) [code[0], code[1], code[4]] = values;
+        else if (values.length === code.length) Object.assign(code, values);
+      }
     } catch {
       toast("Opened default settings");
     }
-  }
+  } else save(book + ".config", JSON.stringify(config));
   images = [];
-  cells.forEach((cell, i) => {
-    cell.classList.remove("folded", "stale");
-    find("#out-" + i).replaceChildren();
-    cell.querySelector<HTMLElement>(".error")!.hidden = true;
-    cell.querySelector(".timing")!.textContent = "";
-    setSource(i, code[i]);
-  });
-  params = parseParams(defaults(current)[0]);
-  fillSettings();
+  params = initial;
+  code.forEach((line, i) => setSource(i, line));
+  bind();
+  display(true);
   run();
-  if (reset || !saved) record();
+  record();
   root.classList.remove("open");
-  window.scrollTo(0, 0);
+  window.scrollTo({ top: 0, behavior: "instant" });
 }
 function view(i: number) {
   selected = (i + images.length) % images.length;
@@ -389,19 +544,35 @@ function switchTheme(dark: boolean) {
   find('[data-do="theme"]').innerHTML = icon(dark ? "Sun" : "Moon");
   save("theme", dark ? "dark" : "light");
 }
-inputs.forEach((input, i) => {
-  input.oninput = () => {
-    paint(input);
-    record();
-    for (const index of i === 0 ? [0, 1, 2] : [i]) {
-      cells[index].classList.add("stale");
-      cells[index].querySelector(".timing")!.textContent = "Edited";
-    }
-  };
-  input.onscroll = () => {
-    input.previousElementSibling!.scrollLeft = input.scrollLeft;
-  };
-});
+function bind() {
+  // Keep the rendered controls, source and Config in sync without remounting the output.
+  cells.forEach((cell, i) => {
+    cell.querySelector(".out")!.addEventListener("input", (event) => {
+      const slider = event.target;
+      if (
+        !(slider instanceof HTMLInputElement) ||
+        slider.type !== "range" ||
+        cell.classList.contains("stale")
+      )
+        return;
+      setSource(i, expression(examples[current][i], slider.valueAsNumber));
+      record();
+    });
+  });
+  inputs.forEach((input, i) => {
+    input.oninput = () => {
+      paint(input);
+      record();
+      for (const index of affected(i)) {
+        cells[index].classList.add("stale");
+        cells[index].querySelector(".timing")!.textContent = "Edited";
+      }
+    };
+    input.onscroll = () => {
+      input.previousElementSibling!.scrollLeft = input.scrollLeft;
+    };
+  });
+}
 root.onclick = (e) => {
   const target = e.target as HTMLElement;
   if (target.closest("nav a")) root.classList.remove("open");
@@ -410,6 +581,10 @@ root.onclick = (e) => {
   const i = Number(btn.closest("article")?.dataset.index ?? 0);
   const action = btn.dataset.do!;
   if (names.includes(action as Study)) {
+    const url = new URL(location.href);
+    url.hash = "";
+    url.searchParams.set("book", action);
+    history.replaceState(null, "", url);
     openBook(action as Study);
     return;
   }
@@ -428,27 +603,11 @@ root.onclick = (e) => {
       openBook(current, true);
       break;
     case "settings":
-      if (settings.hidden) {
-        try {
-          params = parseParams(inputs[0].value);
-          fillSettings();
-        } catch {
-          toast("Showing last valid parameters");
-        }
-      }
-      settings.hidden = !settings.hidden;
-      btn.classList.toggle("active", !settings.hidden);
+      settings();
       break;
-    case "apply": {
-      if (![...settings.querySelectorAll("input")].every((field) => field.reportValidity())) return;
-      const values = Object.fromEntries(
-        [...settings.querySelectorAll("input")].map((field) => [field.id, field.valueAsNumber]),
-      );
-      setSource(0, source(current, { ...params, ...values }));
-      record();
-      run();
+    case "override":
+      settings(i);
       break;
-    }
     case "shuffle":
       setSource(0, source(current, { ...params, seed: Math.floor(Math.random() * 10000) }));
       record();
@@ -484,7 +643,7 @@ root.onclick = (e) => {
       download(images[selected], params.light[selected]);
       break;
     case "sheet":
-      download(find<HTMLCanvasElement>("#out-2 canvas"), "sheet");
+      download(find<HTMLCanvasElement>("#out-4 canvas"), "sheet");
       break;
     case "hex":
       void copy(btn.dataset.hex!);
@@ -497,6 +656,7 @@ document.onkeydown = (e) => {
     if (e.key === "ArrowLeft") view(selected - 1);
     return;
   }
+  if (document.querySelector("dialog[open]")) return;
   if (e.key === "Escape") root.classList.remove("open");
   if (e.key !== "Enter") return;
   const index = inputs.indexOf(e.target as HTMLTextAreaElement);
@@ -509,4 +669,5 @@ document.onkeydown = (e) => {
   }
 };
 switchTheme(read("theme") === "dark");
-openBook("dunes");
+const selectedBook = new URL(location.href).searchParams.get("book") as Study;
+openBook(names.includes(selectedBook) ? selectedBook : "dunes");

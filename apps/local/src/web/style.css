@@ -527,3 +527,23 @@ textarea:focus {
     display: none;
   }
 }
+
+#local-settings {
+  width: min(420px, 94vw);
+  border: 1px solid var(--border);
+  background: var(--surface);
+  color: var(--text);
+  padding: 24px;
+}
+#local-settings::backdrop {background:#090c1766;backdrop-filter:blur(6px)}
+#local-settings .row {display:flex;gap:12px;justify-content:flex-end}
+#local-settings label {display:grid;gap:6px;min-width:0;font-size:.85rem}
+#local-settings input {width:100%;min-width:0;font:1rem var(--mono)}
+#local-settings details {margin:20px 0;cursor:pointer}
+#local-settings pre {overflow:auto;max-height:35vh;font:.8rem var(--mono)}
+#local-settings p,#local-settings summary {font-size:.87rem}
+#local-settings button[type=submit]{background:var(--text);color:var(--bg)}
+@media(max-width:540px){
+  .brand strong{font-size:0;gap:0}
+  .top-actions button{padding-inline:9px!important;font-size:.85rem}
+}
