@@ -87,6 +87,16 @@ During migration, collect dependencies from legacy notebook manifests and previe
 
 ## Browser and execution contract
 
+### One editor for every workspace
+
+The repository owns the Astro pages. `apps/website/src/pages/index.astro` is the landing page. `apps/website/src/pages/editor.astro` imports the browser client and styles from `apps/local/src/web`. During `npm pack`, Astro builds the editor once. The package includes its HTML, hashed browser assets and the bundled Bun host.
+
+The local host resolves static files relative to the installed package and notebook data relative to the working directory. It serves the same editor at `/` and `/editor/`. The browser calls `/api/notebooks` and loads a selection through `/api/notebook/<name>`. Creating or switching notebooks requires no Astro files, rebuild or extra server per notebook. Compiling a user-authored UI cell is a separate runtime operation.
+
+The current host reads legacy notebooks from `<workspace>/notebooks/`. During the folder migration, change discovery and loading behind these endpoints. Verify that two sibling `.astryx/` directories open in the same installed editor without modifying the package or adding files to either notebook.
+
+### Cell behavior
+
 **Editor.** Build the shell in Astro with native HTML, CSS and TypeScript. Use a persistent editor and output node per cell. Preserve cursor, selection, undo history and mounted state during unrelated saves. Provide insert, duplicate, move, delete, run and stop. Keep the notebook header compact with Settings, Parameters and Run All.
 
 **Settings.** The visual panel and TOML view edit the same model. Resolve each property from built-in defaults, notebook display settings, selected preset, cell settings and finally explicit display arguments. Later values win. Reset removes the local override. In the example, cell 003 resolves to 390 × 600. A code override of width 720 yields 720 × 600. Screenshot and preview use the same resolved dimensions.
@@ -125,7 +135,7 @@ Complete each checkpoint in order. Record the verification command and result in
 
 - [ ] **1. Format and migration** — In `packages/core`, implement folder discovery, versioned TOML parsing, validation and ordering. Replace the narrow TOML parser so booleans, arrays and nested tables round-trip. Fix the starter path mismatch between `package.json`, `packages/scripts` and the local server. Verify create → open → reorder → save → reopen using two notebooks sharing one workspace.
 - [ ] **2. Preserve existing work** — Import legacy star-block files into fresh sibling directories. Preserve the original bytes, section headings, Markdown bullets, cell bodies and legacy dotted IDs through an explicit ID mapping. Flag ambiguous headers or collisions before writing. Copy existing data and exports to distinct external destinations with collision checks. A second import must leave the first intact. Test all three examples in `packages/notebooks` before retiring the old writer.
-- [ ] **3. Package and host** — Bundle the browser app and CLI behind one npm entry point. Support `astryx new image-models`, `astryx open image-models.astryx` and `astryx run image-models.astryx`. Test an installed tarball in an empty workspace. Verify the notebook still contains only `astryx.toml` and `cells/` after running it. Run a second notebook using the same dependency, verify one root installation and confirm independent outputs for identical cell IDs.
+- [ ] **3. Package and host** — Extend the packaged `astryx` command with `astryx new image-models`, `astryx open image-models.astryx` and `astryx run image-models.astryx`. Test an installed tarball in an empty workspace. Verify the notebook still contains only `astryx.toml` and `cells/` after running it. Run a second notebook using the same dependency, verify one root installation and confirm independent outputs for identical cell IDs.
 - [ ] **4. Runtime** — Replace manual import splitting and source escaping in `packages/runtime-bun`. Test multiline imports, template literals, semicolon-free code, relative imports, type errors, cycles, timeout, cancellation and stale responses. Stop run and export on save failure.
 - [ ] **5. Browser UI** — Reuse the Astro project in `apps/website` and host APIs in `apps/local`. Replace whole-page HTML rewrites with keyed cell updates. Add settings, parameter controls and per-cell resets. Test that a resize preserves input focus and triggers zero executions.
 - [ ] **6. Outputs** — Extend `packages/renderer` and the core output types. Render actual tables, galleries and TSX. Test style isolation, viewport sizing, cleanup and HTML/PNG exports. Verify unrelated edits preserve a mounted counter.

@@ -379,8 +379,7 @@ export async function checkTypeScriptCell(options: RunOptions): Promise<CellChec
   const proc = Bun.spawn({
     cmd: [
       process.execPath,
-      "x",
-      "tsc",
+      Bun.resolveSync("typescript/bin/tsc", import.meta.dir),
       "--noEmit",
       "--ignoreConfig",
       "--pretty",
@@ -391,6 +390,8 @@ export async function checkTypeScriptCell(options: RunOptions): Promise<CellChec
       "ESNext",
       "--moduleResolution",
       "Bundler",
+      "--typeRoots",
+      dirname(dirname(Bun.resolveSync("@types/bun/package.json", import.meta.dir))),
       "--types",
       "bun",
       "--strict",

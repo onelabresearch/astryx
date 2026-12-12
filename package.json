@@ -8,18 +8,27 @@
     "packages/*"
   ],
   "scripts": {
-    "dev": "bun --watch apps/local/src/server/index.ts",
+    "dev": "bun run build:website && bun --watch apps/local/src/server/index.ts",
     "dev:website": "bun run --cwd apps/website dev",
     "build:website": "bun run --cwd apps/website build",
     "new": "bun scripts/new-notebook.ts",
     "check": "tsc --noEmit",
-    "screenshots:install": "bunx playwright install chromium"
+    "screenshots:install": "bunx playwright install chromium",
+    "prepack": "bun run build:website && bun build apps/local/src/server/index.ts --target=bun --external playwright --outfile=apps/local/dist/server/astryx.js"
   },
-  "devDependencies": {
-    "@types/bun": "latest",
-    "typescript": "latest"
+  "dependencies": {
+    "@types/bun": "1.3.14",
+    "typescript": "6.0.3"
   },
   "optionalDependencies": {
     "playwright": "latest"
-  }
+  },
+  "bin": {
+    "astryx": "apps/local/dist/server/astryx.js"
+  },
+  "files": [
+    "apps/local/dist/server/astryx.js",
+    "apps/website/dist/editor",
+    "apps/website/dist/_astro"
+  ]
 }

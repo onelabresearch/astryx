@@ -43,6 +43,9 @@ function escapeHtml(value: string): string {
 
 async function loadNotebooks() {
   const res = await fetch("/api/notebooks");
+  if (!res.ok || !res.headers.get("content-type")?.includes("application/json")) {
+    throw new Error("Open the editor from the Astryx workspace server to access local notebooks.");
+  }
   const payload = (await res.json()) as { notebooks: NotebookSummary[] };
   state.notebooks = payload.notebooks;
 
@@ -52,6 +55,8 @@ async function loadNotebooks() {
 
   if (state.currentNotebookName) {
     await loadNotebook(state.currentNotebookName);
+  } else {
+    render();
   }
 }
 
@@ -470,8 +475,7 @@ function render() {
     app.innerHTML = `
       <main class="empty-shell">
         <h1>Astryx</h1>
-        <p>No notebook loaded.</p>
-        ${state.error ? `<pre class="error-box">${escapeHtml(state.error)}</pre>` : ""}
+        <p role="status">${state.error ? escapeHtml(state.error) : "No notebooks found in the workspace’s notebooks/ folder."}</p>
       </main>
     `;
     return;
@@ -577,6 +581,6 @@ function bindCellActionButtons(root: ParentNode) {
 }
 
 loadNotebooks().catch((error) => {
-  state.error = error instanceof Error ? error.stack ?? error.message : String(error);
+  state.error = error instanceof Error ? error.message : String(error);
   render();
 });

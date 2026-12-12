@@ -4,9 +4,9 @@
   "workspaces": {
     "": {
       "name": "astryx-starter",
-      "devDependencies": {
-        "@types/bun": "latest",
-        "typescript": "latest",
+      "dependencies": {
+        "@types/bun": "1.3.14",
+        "typescript": "6.0.3",
       },
       "optionalDependencies": {
         "playwright": "latest",

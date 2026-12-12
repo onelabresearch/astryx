@@ -1,3 +1,4 @@
+#!/usr/bin/env bun
 import { existsSync, mkdirSync, readdirSync, statSync } from "node:fs";
 import { join, resolve, sep } from "node:path";
 import { normalizeConfig } from "@astryx/core/config";
@@ -8,7 +9,8 @@ import { checkTypeScriptCell, runTypeScriptCell } from "@astryx/runtime-bun/inde
 
 const root = process.cwd();
 const notebooksRoot = join(root, "notebooks");
-const webRoot = join(root, "apps", "local", "src", "web");
+// Both src/server and dist/server resolve the packaged editor relative to the host.
+const webRoot = join(import.meta.dir, "../../../website/dist");
 const activeRuns = new Map<string, number>();
 
 function safeJoin(base: string, ...parts: string[]): string {
@@ -106,28 +108,6 @@ function findCell(notebook: Notebook, cellId: string): Cell {
   return cell;
 }
 
-async function buildWebApp(): Promise<Response> {
-  const result = await Bun.build({
-    entrypoints: [join(webRoot, "app.ts")],
-    target: "browser",
-    format: "esm",
-    sourcemap: "inline",
-    minify: false,
-  });
-
-  if (!result.success) {
-    return new Response(
-      result.logs.map((log) => log.message).join("\n"),
-      { status: 500, headers: { "content-type": "text/plain" } },
-    );
-  }
-
-  const js = await result.outputs[0]!.text();
-  return new Response(js, {
-    headers: { "content-type": "application/javascript; charset=utf-8" },
-  });
-}
-
 async function screenshotHtml(html: string, outputPath: string): Promise<void> {
   let playwright: typeof import("playwright");
 
@@ -160,6 +140,11 @@ function jsonError(error: unknown, status = 500): Response {
   );
 }
 
+const editorPage = join(webRoot, "editor", "index.html");
+if (!existsSync(editorPage)) {
+  throw new Error("Missing Astryx editor build. Run bun run build:website in the repository.");
+}
+
 const server = Bun.serve({
   port: Number(process.env.PORT ?? 7331),
 
@@ -167,20 +152,14 @@ const server = Bun.serve({
     try {
       const url = new URL(req.url);
 
-      if (url.pathname === "/") {
-        return new Response(Bun.file(join(webRoot, "index.html")), {
-          headers: { "content-type": "text/html; charset=utf-8" },
-        });
+      if (url.pathname === "/" || url.pathname === "/editor" || url.pathname === "/editor/") {
+        return new Response(Bun.file(editorPage));
       }
 
-      if (url.pathname === "/app.js") {
-        return await buildWebApp();
-      }
-
-      if (url.pathname === "/style.css") {
-        return new Response(Bun.file(join(webRoot, "style.css")), {
-          headers: { "content-type": "text/css; charset=utf-8" },
-        });
+      if (url.pathname.startsWith("/_astro/")) {
+        const asset = Bun.file(safeJoin(webRoot, url.pathname.slice(1)));
+        if (await asset.exists()) return new Response(asset);
+        return new Response("Asset not found", { status: 404 });
       }
 
       if (url.pathname === "/api/notebooks") {

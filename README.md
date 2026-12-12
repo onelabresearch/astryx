@@ -10,7 +10,7 @@ An author opens a folder such as `image-models.astryx/`. Its only entries are `a
 
 ## Running the current prototype
 
-The current Bun host reads legacy star-block notebooks. Folder format v1 and the public CLI are planned. From the repository root, install dependencies and copy an example into the host's discovery directory.
+The current Bun host reads legacy star-block notebooks. Folder format v1 is planned. From the repository root, install dependencies and copy an example into the host's discovery directory.
 
 ```sh
 bun install
@@ -21,6 +21,14 @@ bun run dev
 
 Open [localhost:7331](http://localhost:7331). Use trusted local code. TypeScript runs in a Bun child process with time and output limits. The prototype supports Markdown, JSON, CSS and HTML previews, TypeScript checks and execution, HTML fragment export and optional PNG capture. Run `bun run screenshots:install` for Chromium.
 
+## Shared editor
+
+The [Astro editor](apps/website/src/pages/editor.astro) loads notebooks through the local Bun API. Switch notebooks in the picker. The same build serves every notebook at [localhost:7331/editor/](http://localhost:7331/editor/). Notebook authors need only the installed package and Bun.
+
+`bun run dev` builds the editor before starting the local host. Rerun it after changing browser code or styles. The standalone Astro site has no local notebook API.
+
+To test the unpublished package, run `npm pack` at the repository root. In a separate workspace with Bun installed, run `bun add /absolute/path/to/astryx-0.1.0.tgz`, place the legacy examples under `notebooks/`, then run `bunx astryx`. The package includes the compiled editor and host. The host reads notebooks from the workspace where you launch it.
+
 ## Development
 
 | Command | Purpose |
@@ -29,4 +37,4 @@ Open [localhost:7331](http://localhost:7331). Use trusted local code. TypeScript
 | `bun run dev:website` | Start the Astro landing page |
 | `bun run build:website` | Build the website |
 
-The browser and server live in `apps/local`. The Astro site lives in `apps/website`. The internal packages provide parsing, rendering and Bun execution. Follow the [delivery sequence](MASTER.md#delivery-sequence) when migrating these pieces.
+The browser client and server live in `apps/local`. The Astro pages live in `apps/website`. The internal packages provide parsing, rendering and Bun execution. Follow the [delivery sequence](MASTER.md#delivery-sequence) when migrating these pieces.
