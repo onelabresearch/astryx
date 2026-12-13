@@ -1,0 +1,11 @@
+title = "Dune studies"
+version = "1"
+description = "Edit the ridge equation, then run the cell to redraw the three prints."
+
+[execution]
+runtime = "browser"
+
+[params]
+seed = 42
+layers = 6
+grain = 0.18

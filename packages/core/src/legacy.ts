@@ -67,16 +67,14 @@ export function parseAstryx(source: string): {
   const cells: Cell[] = [];
 
   let currentSection: Section | null = null;
-  let currentCell:
-    | {
-        id: string;
-        filename: string;
-        title: string;
-        ext: CellExt;
-        sectionId: string;
-        body: string[];
-      }
-    | null = null;
+  let currentCell: {
+    id: string;
+    filename: string;
+    title: string;
+    ext: CellExt;
+    sectionId: string;
+    body: string[];
+  } | null = null;
 
   function flushCell() {
     if (!currentCell) return;
@@ -116,7 +114,7 @@ export function parseAstryx(source: string): {
     }
 
     const sectionMatch = line.match(/^\*\*\s+(.*)$/);
-    if (sectionMatch) {
+    if (sectionMatch && !line.startsWith("***")) {
       flushCell();
 
       currentSection = parseSection(sectionMatch[1]!, sections.length);
@@ -124,7 +122,7 @@ export function parseAstryx(source: string): {
       continue;
     }
 
-    if (line.startsWith("* ")) {
+    if (!currentCell && line.startsWith("* ")) {
       continue;
     }
 
@@ -136,23 +134,4 @@ export function parseAstryx(source: string): {
   flushCell();
 
   return { sections, cells };
-}
-
-export function serializeAstryx(sections: Section[], cells: Cell[]): string {
-  const lines: string[] = ["* astryx 0.1", ""];
-
-  for (const section of sections) {
-    lines.push(`** ${section.title}`, "");
-
-    for (const cellId of section.cellIds) {
-      const cell = cells.find((candidate) => candidate.id === cellId);
-      if (!cell) continue;
-
-      lines.push(`*** ${cell.id} ${cell.filename}`);
-      lines.push(cell.body.trimEnd());
-      lines.push("");
-    }
-  }
-
-  return lines.join("\n").trimEnd() + "\n";
 }

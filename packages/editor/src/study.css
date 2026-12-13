@@ -1,7 +1,4 @@
-@import "../brand.css";
-@import "@fontsource-variable/geist";
-@import "@fontsource-variable/geist-mono";
-:root {
+.shell {
   --paper: #fff;
   --wash: #f8f9fa;
   --line: #e5e6e9;
@@ -19,7 +16,7 @@
     sans-serif;
   scroll-behavior: smooth;
 }
-:root.night {
+.shell.night {
   color-scheme: dark;
   --paper: #121315;
   --wash: #18191c;
@@ -34,7 +31,7 @@
 * {
   box-sizing: border-box;
 }
-body {
+.shell {
   margin: 0;
   color: var(--ink);
   background: var(--paper);
@@ -805,4 +802,90 @@ article:focus-within [data-do="restore"] {
   header .timing svg {
     display: none;
   }
+}
+
+:host {
+  display: block;
+  min-width: 0;
+}
+.embedded aside,
+.embedded .bar [data-do="panel"],
+.embedded .crumb,
+.embedded .slash {
+  display: none !important;
+}
+.embedded .workspace {
+  margin: 0;
+}
+.embedded .bar {
+  position: static;
+  padding-inline: 8px;
+}
+.embedded main {
+  width: 100%;
+  padding: 18px 0;
+}
+.embedded .heading h1 {
+  font-size: 1.65rem;
+}
+.viewer [data-do="run"],
+.viewer [data-do="add"],
+.viewer [data-do="remove"],
+.viewer [data-do="restore"],
+.viewer [data-do="settings"],
+.viewer [data-do="shuffle"],
+.viewer [data-do="override"],
+.viewer [data-do="all"],
+.viewer #saved {
+  display: none;
+}
+.out pre {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.out table {
+  border-collapse: collapse;
+  font: 13px var(--mono);
+}
+.out td {
+  padding: 8px 15px;
+  border: 1px solid var(--line);
+}
+.out thead {
+  background: var(--wash);
+}
+#status:empty {
+  display: none;
+}
+#status {
+  color: var(--sub);
+  margin: 12px;
+}
+#saved {
+  white-space: nowrap;
+}
+[data-do="save"],
+[data-do="zip"] {
+  padding: 4px;
+  min-width: 28px;
+}
+@media (max-width: 540px) {
+  .bar #file {
+    min-width: 0;
+    flex: 1;
+  }
+  .bar [data-do="settings"] span {
+    display: none;
+  }
+  .bar {
+    gap: 4px;
+  }
+  .bar [data-do="all"] {
+    padding-inline: 6px;
+  }
+}
+
+.editor {
+  max-height: min(64vh, 640px);
+  overflow: auto;
 }

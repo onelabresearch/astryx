@@ -1,146 +1,87 @@
-# Astryx notebook format v1 — implementation plan
+# Astryx implementation plan
 
-**Status** · Target design for onelabresearch/astryx. Baseline commit `a1b7d36` implements the earlier prototype. Format version 1 is independent of the npm package version.
+The unit of distribution is one versioned npm package. The unit of authorship is a folder. The unit of execution is a request to run a cell or the whole notebook. A notebook needs no application scaffold, route file or server of its own.
 
-## What the author sees
+## Current code
 
-An author opens `image-models.astryx/` in a browser, edits a prompt, runs a cell and sees a gallery. Changing the gallery width updates the existing images immediately. Changing the prompt marks affected results stale. The author decides when to spend another model call.
-
-Ship one public npm package, `astryx`. It owns the CLI, browser editor, compiler, renderer, dependency resolution, execution and storage adapters. Each notebook contains one configuration file and one cell directory. Install dependencies once at the workspace root.
-
-```text
-research/
-  package.json
-  bun.lock
-  image-models.astryx/
-    astryx.toml
-    cells/
-      001-intro.md
-      002-generate.ts
-      003-gallery.tsx
-  agent-tests.astryx/
-    astryx.toml
-    cells/
-      001-evaluate.ts
-  data/
-  assets/
-  output/
+```mermaid
+flowchart TD
+    Site["Static Astro site"] --> Editor["astryx.mount(element, options)"]
+    Host["Any client page, including SvelteKit"] --> Editor
+    CLI["astryx open · one loopback server"] -->|serves built Astro editor| Editor
+    Folder["Workspace folders"] <-->|revision-checked files| CLI
+    Editor -->|browser notebook| Web["Planner in the tab"]
+    Editor -->|local Bun notebook| CLI
+    CLI --> Local["Planner in Bun"]
+    Web --> Frame["Sandboxed frame per running code cell"]
+    Local --> Child["Fresh Bun child per code cell"]
+    Frame -->|DOM output and data| Editor
+    Child -->|structured results via local API| Editor
+    Child --> Files["External data and run artifacts"]
 ```
 
-The parent is the workspace. Data and shared assets live there. Store generated files under `output/<notebook>/<run-id>/`. Keep credentials in the host environment and cache, logs, installed dependencies and build products in host-managed storage outside the notebook. Share installed dependencies across the workspace. Isolate state and results by notebook and run. Allow a folder to travel without carrying secrets, source datasets or execution history. Report missing external inputs by name when reopening it elsewhere.
+Both planners use [the same source](packages/core/src/engine.ts). A run uses one of them. The editor mounts into a normal DOM element with a shadow root per instance. A frame is used inside a browser cell for its live output and script context. It can resize without rebuilding the page. Static HTML gets a separate script-disabled preview. Markdown and local structured data render directly.
 
-## File contract
+| Responsibility | Source of truth |
+| --- | --- |
+| Notebook schema and source ZIP | [config.ts](packages/core/src/config.ts), [archive.ts](packages/core/src/archive.ts) |
+| Dependency analysis, order, cancellation and request-local values | [engine.ts](packages/core/src/engine.ts) |
+| Editor, lifecycle and settings | [study.ts](packages/editor/src/study.ts), [config.ts](packages/editor/src/config.ts) |
+| Browser compilation and output | [kernel.ts](packages/runtime-browser/src/kernel.ts), [runner.js](packages/runtime-browser/src/runner.js) |
+| Local files, revision checks and migration | [workspace.ts](packages/runtime-bun/src/workspace.ts) |
+| Local scheduling and real module imports | [index.ts](packages/runtime-bun/src/index.ts), [child.ts](packages/runtime-bun/src/child.ts) |
+| CLI, static assets and loopback API | [local host](apps/local/src/server/index.ts) |
+| Public package and deployment | [build.ts](packages/scripts/build.ts), [Astro host](apps/website/src/pages/editor.astro) |
 
-- The folder stem identifies the notebook within its workspace. The TOML title is its display name. New notebooks use a nonempty slug and the suffix `.astryx`.
-- Discover direct files under `cells/`. Accept a three-digit ID and optional slug, as in `002.ts` or `002-generate.ts`. Allocate from 001 and retain 000 for imports. Reject duplicate IDs across extensions. Keep IDs stable when the author renames or moves a cell.
-- Sort numerically by default. On first manual reorder, write a complete `[notebook].order` array of string IDs. Update it on insert and delete. Append newly discovered IDs in numeric order. Report duplicate or missing references before saving. Never renumber files to reorder them.
-- Start with Markdown, HTML, CSS, JSON, TS and existing JS support. Add TSX as the first compiled UI cell. Keep standard relative imports for helpers and ordinary package imports for reusable libraries. Resolve notebook files inside the selected root and detect symlink escapes.
-- A save changes the edited file only, plus metadata when necessary. Check revisions, validate first, stage writes and recover interrupted multi-file changes. Preserve unrelated TOML keys and comments.
+### Execution
 
-### Minimal astryx.toml
+1. Parse version, IDs, order, parameters and runtime. Resolve the target's explicit dependencies. Reject missing IDs, cycles, invalid syntax and malformed JSON in the selected plan before calling the executor.
+2. Execute serially in dependency order. A diamond graph runs its shared prerequisite once. A failure stops the remaining steps. A new request gets fresh values. The bounded source cache holds up to 64 small parsed programs per process. It never skips side effects.
+3. In the browser, strip TypeScript, instrument common loops and send code and cloneable values over a private message port. An output stays mounted until replaced or destroyed. Browser session variables are a convenience. Use explicit literals such as `cell("001")` and serializable default exports for reproducibility.
+4. For local execution, save edits against the current revision. The server checks the revision and admits one active operation per notebook. Each child checks the planned source and imports the actual file with Bun automatic install disabled. Relative imports and workspace packages resolve normally. A new process trades startup time for clean module state and independent termination. The CLI returns a JSON array of code-cell reports.
+5. The default deadline is eight seconds. Bun captures up to 1 MiB each for stdout and stderr and bounds the result file at 5 MiB. Configure `timeoutMs`, `stdoutBytes`, `stderrBytes` and `resultBytes` under `[execution]`. Browser timeouts and loop counters are best effort. Neither runtime provides hard resource isolation for hostile workloads.
+6. Output dimensions inherit from display defaults and then cell overrides. Applying a size keeps the live output. Browser parameter changes rerun the notebook. Local Bun runs require an explicit action. Avoid putting paid work in prerequisites. Keep model generation separate from loading and visualizing saved artifacts.
 
-```toml
-title = "Image Models"
-version = "1"
-```
+## Distribution and storage
 
-### Optional settings in the same file
+| Surface | Current behavior | Next decision |
+| --- | --- | --- |
+| One Lab | Existing site stays independent | Link to the hosted editor. Embed selected lessons with the package only if needed. |
+| Hosted Astryx | Static Astro output at `apps/website/dist`. Examples save source drafts to localStorage. ZIP imports start idle in memory. | Deploy from repository root with `bun run build`. Use one stable editor URL plus a document ID. |
+| Local workspace | One installation and one `astryx open` for all notebooks. `astryx run study 002` works headlessly for agents. | Publish a reviewed npm version, pin it in the workspace and update with the package manager. |
+| Other applications | Mount on the client and call `destroy()` on teardown. | Pin a package version and rebuild to upgrade. A link to the hosted editor picks up its deployment automatically. |
+| Standalone download | Private npm tarball currently works with Bun. | Consider a signed CLI with embedded assets and checksums after demand is clear. A curl installer should verify releases and support rollback. |
 
-```toml
-[display]
-layout = "stacked"
-width = "100%"
-height = "auto"
+Build the editor once before Astro builds. Static routes import the same public entry as external consumers. Changes to library code require a new build. Existing notebook files remain untouched across compatible package upgrades. Version the document schema independently. Test old ZIPs and legacy fixtures before publishing. Keep the previous package and deployment available for rollback.
 
-[execution]
-runtime = "bun"
-reactive = false
+## Next work in order
 
-[params]
-count = 4
-seed = 42
+### 1. Harden execution before expanding the UI
 
-[presets.mobile]
-width = 390
-height = 844
+- Measure planning, Bun startup, module import, execution, serialization and paint separately. Benchmark cold and warm runs for one cell, a ten-cell chain, a diamond and two simultaneous notebooks. Publish p50 and p95 with hardware, Bun version and fixture sizes. Avoid claiming a speedup from parser-cache timings alone.
+- Keep fresh Bun children until measurements justify a reusable worker. Require equivalent cancellation, environment isolation, dependency refresh, memory bounds and no state leakage between runs before switching. Add process-tree cleanup, output streaming and source-mapped diagnostics.
+- Add opt-in, explicit reuse for expensive results. Include source, transitive input digests, parameters, runtime and lockfile version in the key. Require an explicit version for external data and provider calls. Never put secrets in run metadata. Distinguish Run fresh from reuse and test invalidation and duplicate billing.
+- Test browser worker execution for pure computation. Keep DOM output in a restricted frame. Add size limits, validate received messages, bound diagnostics and disable automatic execution for imported code. Require a separate execution origin and hard resource limits before supporting untrusted public notebooks.
+- Finish interrupted-save recovery, dependency conflict previews for migration and browser draft migration. Settings preserve comments in ordinary tables and ask before reformatting complex commented TOML. Legacy source stays available. Browser drafts from the previous demo use different storage keys.
 
-[cells.003]
-preset = "mobile"
-height = 600
-```
+### 2. Finish notebook interactions and portability
 
-After dragging cells, an optional `[notebook]` table can contain `order = ["001", "003", "002"]`. Order controls presentation. Execution follows dependencies.
+- Add move, duplicate, delete and undo for existing cells, stable order updates, unsaved edit recovery, keyboard navigation and accessible resizing. Test two editors on one page at narrow widths. Add code-level display options and presets after defining a single dimension resolver.
+- Provide a dependency report for ZIP imports and relative helper references. Keep the default ZIP source-only. Offer a separate reproducible workspace export with user-selected dependencies, a lockfile and an explicit asset list.
+- Add a typed output protocol for images, files and interactive web components. Keep arbitrary provider SDKs in workspace dependencies. A Bun cell should eventually be able to return an artifact reference that a browser renderer displays. Current notebooks select one runtime. TSX, mixed-runtime graphs and stored output playback are future work.
 
-### Workspace package.json
+### 3. Share and save online
 
-```json
-{
-  "private": true,
-  "type": "module",
-  "dependencies": {}
-}
-```
+Start with browser-only demos and downloadable ZIPs. No account or compute backend is needed for this stage. Add IndexedDB for larger anonymous drafts, quota errors and recovery. Keep an explicit export action because device storage can be cleared.
 
-The example is an empty workspace before installation. Install Astryx once at the root with `bun add astryx` after publication. Add provider SDKs and UI libraries there as needed. Preserve existing package scripts and use the workspace package manager’s lockfile. Resolve all notebooks against that root. Include the lockfile hash in cache keys and run records. When a notebook travels alone, identify missing packages and offer a workspace install.
+For cross-device saves, add authentication and an API with owner and collaborator checks. Store notebooks, immutable revision IDs, head pointers, memberships and revocable share grants in a relational database. Store source ZIPs and optional artifacts as separate private objects. Upload with size limits and a digest, then advance the head only if the base revision matches. Return a conflict on concurrent edits and offer a fork. Add quotas, retention, deletion, orphan cleanup and restore tests.
 
-During migration, collect dependencies from legacy notebook manifests and preview a single root manifest diff. Preserve compatible versions and flag conflicts before writing. Use separate workspaces for incompatible dependency sets. Keep the original manifests in the legacy backup.
+Publish a link to an immutable revision. Default to read-only source and safe output snapshots. Let recipients fork before editing. Require explicit permission to run imported code. Keep provider credentials, private inputs, environment files and unsanitized outputs out of links. Test private access denial, revocation, concurrent writes, deletion and exporting a hosted revision back to the local CLI.
 
-## Browser and execution contract
+### 4. Add hosted compute only when needed
 
-### One editor for every workspace
+Keep storage and execution independent. For remote SDKs or model credentials, the authenticated API should submit a specific immutable revision to a queue. Run it in a fresh isolated environment with resource limits, scoped file access, restricted network access and short-lived credentials. Stream events by run ID and persist authorized artifacts separately. Enforce spend limits, idempotency, cancellation and cleanup. Never run uploaded source inside the web app or its storage API.
 
-The repository owns the Astro pages. The Astro homepage reuses `example.astro` so visitors can try the browser demo at both `/` and `/example/`. `apps/website/src/pages/editor.astro` imports the browser client and styles from `apps/local/src/web`. During `npm pack`, Astro builds the editor once. The package includes its HTML, hashed browser assets and the bundled Bun host.
+### 5. Polish examples and release
 
-The local host resolves static files relative to the installed package and notebook data relative to the working directory. It serves the same editor at `/` and `/editor/`. The browser calls `/api/notebooks` and loads a selection through `/api/notebook/<name>`. Creating or switching notebooks requires no Astro files, rebuild or extra server per notebook. Compiling a user-authored UI cell is a separate runtime operation.
-
-The current host reads legacy notebooks from `<workspace>/notebooks/`. During the folder migration, change discovery and loading behind these endpoints. Verify that two sibling `.astryx/` directories open in the same installed editor without modifying the package or adding files to either notebook.
-
-### Cell behavior
-
-**Editor.** Build the shell in Astro with native HTML, CSS and TypeScript. Use a persistent editor and output node per cell. Preserve cursor, selection, undo history and mounted state during unrelated saves. Provide insert, duplicate, move, delete, run and stop. Keep the notebook header compact with Settings, Parameters and Run All.
-
-**Settings.** The visual panel and TOML view edit the same model. Resolve each property from built-in defaults, notebook display settings, selected preset, cell settings and finally explicit display arguments. Later values win. Reset removes the local override. In the example, cell 003 resolves to 390 × 600. A code override of width 720 yields 720 × 600. Screenshot and preview use the same resolved dimensions.
-
-**Execution.** Use Bun for trusted local TypeScript. Compile cells as real modules with source maps. The proposed public helpers are `params`, `cell(id)` and `display(value, options)` from `astryx`. A default export produces one automatic output. An explicit display emits an additional output. Keep provider-specific AI libraries optional.
-
-```ts
-// 002-generate.ts — use a fixture before connecting a paid provider
-import { params } from "astryx"
-
-export default Array.from({ length: params.count }, (_, index) => ({
-  label: "Sample " + (index + 1),
-  seed: params.seed + index
-}))
-```
-
-```tsx
-// 003-gallery.tsx — the host resolves cell data before browser mounting
-import { cell } from "astryx"
-
-const samples = await cell("002")
-export default function Gallery() {
-  return <ul>{samples.map(({ label, seed }) =>
-    <li key={seed}>{label} · {seed}</li>
-  )}</ul>
-}
-```
-
-Track literal cell references and module imports. Reject missing dependencies and cycles with the dependency path. Run prerequisites once per run. Key results by source, dependency revisions, parameters and runtime. Tag events with notebook, cell, revision and run ID. Drop late responses. Cancel interrupted work and enforce validated time, concurrency and output limits. Default to manual execution for paid or side-effecting work.
-
-**Rendering.** Pass typed records across the host boundary. Render text, tables, JSON, images and asset lists automatically. Send asset references instead of large inline payloads. Compile user-authored TSX at run time with the appropriate adapter. Mount trusted components into persistent DOM targets and dispose them on replacement. Use optional Shadow DOM for styles and isolated browser previews for untrusted apps or exact viewport tests. Keep credentials and server imports out of client bundles. Run untrusted code in isolated compute before enabling hosted execution.
-
-## Delivery sequence
-
-Complete each checkpoint in order. Record the verification command and result in the implementing PR. Check off a milestone only after its acceptance case passes.
-
-- [ ] **1. Format and migration** — In `packages/core`, implement folder discovery, versioned TOML parsing, validation and ordering. Replace the narrow TOML parser so booleans, arrays and nested tables round-trip. Update `packages/scripts/new-notebook.ts` and the local server together when enabling folder creation. Verify create → open → reorder → save → reopen using two notebooks sharing one workspace.
-- [ ] **2. Preserve existing work** — Import legacy star-block files into fresh sibling directories. Preserve the original bytes, section headings, Markdown bullets, cell bodies and legacy dotted IDs through an explicit ID mapping. Flag ambiguous headers or collisions before writing. Copy existing data and exports to distinct external destinations with collision checks. A second import must leave the first intact. Test all three examples in `packages/notebooks` before retiring the old writer.
-- [ ] **3. Package and host** — Extend the packaged `astryx` command with `astryx new image-models`, `astryx open image-models.astryx` and `astryx run image-models.astryx`. Test an installed tarball in an empty workspace. Verify the notebook still contains only `astryx.toml` and `cells/` after running it. Run a second notebook using the same dependency, verify one root installation and confirm independent outputs for identical cell IDs.
-- [ ] **4. Runtime** — Replace manual import splitting and source escaping in `packages/runtime-bun`. Test multiline imports, template literals, semicolon-free code, relative imports, type errors, cycles, timeout, cancellation and stale responses. Stop run and export on save failure.
-- [ ] **5. Browser UI** — Reuse the Astro project in `apps/website` and host APIs in `apps/local`. Replace whole-page HTML rewrites with keyed cell updates. Add settings, parameter controls and per-cell resets. Test that a resize preserves input focus and triggers zero executions.
-- [ ] **6. Outputs** — Extend `packages/renderer` and the core output types. Render actual tables, galleries and TSX. Test style isolation, viewport sizing, cleanup and HTML/PNG exports. Verify unrelated edits preserve a mounted counter.
-- [ ] **7. AI and hosted execution** — Stream model and agent events into the same output protocol. Persist assets externally and expose preview, files and errors. Validate with a deterministic image fixture, then an opt-in live run. Add Vercel-hosted isolated execution after local acceptance.
-
-## Release check
-
-From a clean install, create a notebook, edit and reorder cells, run a dependency chain, resize one preview, export an asset and reopen it. Verify stable IDs, intact source, one execution per prerequisite, zero extra paid calls and no generated files in the notebook. Keep the legacy reader until migration passes on existing examples. Defer additional framework adapters, freeform canvas and editor extensions until this workflow passes.
+Use the same three source notebooks for local and hosted regression tests. Expand examples and the One Lab UI after the execution contract settles. Run the [verification commands](README.md#verify), inspect the tarball contents, test a clean upgrade and rollback, confirm the npm package name and release ownership, and publish only with explicit approval.

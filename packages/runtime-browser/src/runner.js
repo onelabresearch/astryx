@@ -27,6 +27,22 @@ window.addEventListener("message", (event) => {
   };
   window.__scope = bindings;
   window.params = params;
+  window.cell = (id) => {
+    if (!Object.hasOwn(event.data.inputs, id)) throw Error("Missing input " + id);
+    return event.data.inputs[id];
+  };
+  let result = null;
+  const print = window.display;
+  window.display = (value) => {
+    if (value !== undefined) {
+      try {
+        result = structuredClone(value);
+      } catch {
+        result = null;
+      }
+    }
+    print(value);
+  };
   window.__finish = (values) => {
     const data = Object.create(null);
     for (const key of Object.keys(values)) {
@@ -36,12 +52,12 @@ window.addEventListener("message", (event) => {
         /* Local functions and DOM nodes stay here. */
       }
     }
-    send("done", data);
+    port.postMessage({ type: "done", value: data, result });
   };
   window.__result = (value) => {
     if (value !== undefined && !(value instanceof Node && value.isConnected)) display(value);
   };
-  console.log = (...values) => values.forEach(display);
+  console.log = (...values) => values.forEach(print);
   const script = document.createElement("script");
   script.textContent = "(async()=>{\n" + code + "\n})().catch(err=>window.__fail(err))";
   window.__fail = fail;

@@ -1,0 +1,11 @@
+title = "Math playground"
+version = "1"
+description = "Change the equations or sample count. Run a cell with Shift + Enter."
+
+[execution]
+runtime = "browser"
+
+[params]
+frequency = 2
+point = 1
+factor = 5

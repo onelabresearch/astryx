@@ -17,5 +17,5 @@
       "@astryx/runtime-bun/*": ["packages/runtime-bun/src/*.ts"]
     }
   },
-  "include": ["apps/**/*.ts", "packages/**/*.ts", "scripts/**/*.ts"]
+  "include": ["apps/**/*.ts", "packages/**/*.ts", "tests/*.ts"]
 }

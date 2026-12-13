@@ -6,7 +6,6 @@ export const defaults = (): Config => ({
   display: { width: "100%", height: "auto", code: true },
   cells: {},
 });
-export const cellId = (i: number) => String(i + 1).padStart(3, "0");
 
 function object(value: unknown): Record<string, unknown> {
   if (!value || typeof value !== "object" || Array.isArray(value) || value instanceof Date)
@@ -40,13 +39,13 @@ function size(input: unknown, base = false) {
   }
   return result;
 }
-export function validate(display: unknown, cells: unknown, count: number) {
+export function validate(display: unknown, cells: unknown, ids: string[]) {
   const result = defaults();
   Object.assign(result.display, size(display, true));
   if (typeof object(display).code === "boolean")
     result.display.code = object(display).code as boolean;
   for (const [id, settings] of Object.entries(object(cells))) {
-    if (!/^\d{3}$/.test(id) || +id < 1 || +id > count) throw Error("Unknown cell " + id);
+    if (!ids.includes(id)) throw Error("Unknown cell " + id);
     const override = size(settings);
     if (Object.keys(override).length) result.cells[id] = override;
   }
@@ -54,6 +53,7 @@ export function validate(display: unknown, cells: unknown, count: number) {
 }
 
 export function configure(
+  dialog: HTMLDialogElement,
   title: string,
   files: string[],
   config: Config,
@@ -61,14 +61,14 @@ export function configure(
   apply: (cfg: Config, values: Controls) => void,
   index?: number,
 ) {
-  const dialog = document.querySelector<HTMLDialogElement>("#config")!;
+  const ids = files.map((f) => f.slice(0, 3));
   const local = index !== undefined;
-  const id = cellId(index ?? 0);
+  const id = ids[index ?? 0];
   let draft = structuredClone(config),
     values = { ...params };
   let raw = false;
   dialog.innerHTML = `<header><strong>${local ? files[index] : "Notebook config"}</strong><button aria-label="Close config" data-do="close">✕</button></header>
-  <form><div class="tabs" ${local ? "hidden" : ""}><button type="button" class="active">Settings</button><button type="button">astryx.toml</button></div>
+  <form><div class="tabs" ${local ? "hidden" : ""}><button type="button" class="active">Settings</button><button type="button">Display &amp; params TOML</button></div>
   <div class="fields"></div><div class="error" role="alert" hidden></div>
   <div class="actions"><button type="button" class="reset">${local ? "Use defaults" : "Reset display"}</button><button type="submit" data-do="apply">Apply</button></div></form>`;
   const form = dialog.querySelector("form")!;
@@ -102,7 +102,7 @@ export function configure(
       <h3>Parameters</h3><div class="fields-row">${Object.entries(values)
         .map(
           ([key, value]) =>
-            `<label>${key}<input name="${key}" type="number" step="any" value="${value}" required></label>`,
+            `<label>${key}<input name="param-${key}" type="number" step="any" value="${value}" required></label>`,
         )
         .join("")}</div>`
       }`;
@@ -117,14 +117,14 @@ export function configure(
           (k) => !["title", "version", "params", "display", "cells"].includes(k),
         )
       )
-        throw Error("Keep the example title and version. Edit display, params and cells.");
+        throw Error("Keep the notebook title and version. Edit display, params and cells.");
       const input = object(data.params);
       if (
         Object.keys(input).length !== Object.keys(params).length ||
         Object.keys(params).some((k) => typeof input[k] !== "number" || !Number.isFinite(input[k]))
       )
         throw Error("Keep the numeric parameters shown in Settings.");
-      draft = validate(data.display, data.cells ?? {}, files.length);
+      draft = validate(data.display, data.cells ?? {}, ids);
       values = input as Controls;
     } else {
       const data = new FormData(form);
@@ -134,9 +134,10 @@ export function configure(
         if (v) dims[key] = /^\d+$/.test(v) ? Number(v) : v;
       }
       draft = local
-        ? validate(draft.display, { ...draft.cells, [id]: dims }, files.length)
-        : validate({ ...dims, code: data.has("code") }, draft.cells, files.length);
-      if (!local) for (const key of Object.keys(params)) values[key] = Number(data.get(key));
+        ? validate(draft.display, { ...draft.cells, [id]: dims }, ids)
+        : validate({ ...dims, code: data.has("code") }, draft.cells, ids);
+      if (!local)
+        for (const key of Object.keys(params)) values[key] = Number(data.get("param-" + key));
     }
   }
   function attempt(fn: () => void) {
@@ -170,4 +171,81 @@ export function configure(
   };
   paint();
   dialog.showModal();
+}
+
+// Only edit scalar settings in dedicated tables. Verify the entire parsed
+// document before accepting a patch, including any unrelated metadata.
+export function updateSettings(source: string, config: Config, params: Controls) {
+  const expected = { ...parse(source), display: config.display, params, cells: config.cells };
+  const tables = new Map<string, Record<string, unknown>>([
+    ["display", { ...config.display }],
+    ["params", { ...params }],
+    ...Object.entries(config.cells).map(([id, v]): [string, Record<string, unknown>] => [
+      "cells." + id,
+      { ...v },
+    ]),
+  ]);
+  const eol = source.includes("\r\n") ? "\r\n" : "\n";
+  const lines: string[] = [];
+  let current: Record<string, unknown> | undefined;
+  const flush = () => {
+    for (const [key, value] of Object.entries(current ?? {}))
+      lines.push(key + " = " + JSON.stringify(value));
+    current = undefined;
+  };
+  for (const line of source.split(/\r?\n/)) {
+    if (/^\s*\[/.test(line)) {
+      flush();
+      const table = /^\s*\[\s*(display|params|cells\.\d{3})\s*\]\s*(?:#.*)?$/.exec(line)?.[1];
+      if (table) {
+        current = tables.get(table) ?? {};
+        tables.delete(table);
+        if (!Object.keys(current).length) {
+          if (line.includes("#")) lines.push(line.slice(line.indexOf("#")));
+          continue;
+        }
+      }
+    }
+    const pair = current && /^(\s*([\w-]+)\s*=\s*)([^#]*?)(\s*(?:#.*)?)$/.exec(line);
+    if (current && pair) {
+      const [, prefix, key, , comment] = pair;
+      if (Object.hasOwn(current, key)) {
+        lines.push(prefix + JSON.stringify(current[key]) + comment);
+        delete current[key];
+      } else if (comment.trim()) lines.push(comment);
+    } else lines.push(line);
+  }
+  flush();
+  for (const [name, values] of tables)
+    if (Object.keys(values).length) {
+      lines.push("", "[" + name + "]");
+      current = values;
+      flush();
+    }
+  const candidate = lines.join(eol).trimEnd() + eol;
+  const canonical = (value: unknown): unknown =>
+    value instanceof Date
+      ? value
+      : Array.isArray(value)
+        ? value.map(canonical)
+        : value && typeof value === "object"
+          ? Object.fromEntries(
+              Object.entries(value)
+                .sort(([a], [b]) => a.localeCompare(b))
+                .map(([k, v]) => [k, canonical(v)]),
+            )
+          : value;
+  try {
+    const updated = { params: {}, cells: {}, ...parse(candidate) };
+    if (JSON.stringify(canonical(updated)) === JSON.stringify(canonical(expected)))
+      return candidate;
+  } catch {
+    /* Inline and dotted settings may require a full serialization. */
+  }
+  if (
+    source.includes("#") &&
+    !confirm("These TOML settings require reformatting. Save without comments?")
+  )
+    throw Error("Changes cancelled.");
+  return stringify(expected);
 }

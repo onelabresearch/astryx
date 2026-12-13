@@ -1,26 +1,30 @@
-import { transform } from "sucrase";
-import { parse, type Statement } from "acorn";
+import { program } from "@astryx/core/engine";
+import { type Statement } from "acorn";
 import { simple } from "acorn-walk";
 import runner from "./runner.js?raw";
 import styles from "./output.css?raw";
-import terrain from "./art.ts?raw";
 
 export type Scope = Record<string, unknown>;
-export type Session = { port: MessagePort; close: () => void; ready: Promise<Scope> };
-function strip(code: string) {
-  return transform(code, { transforms: ["typescript"], disableESTransforms: true }).code;
-}
+export type Session = {
+  port: MessagePort;
+  close: () => void;
+  ready: Promise<{ bindings: Scope; result: unknown }>;
+};
 
-const library = strip(terrain.replace(/^export /gm, ""));
 // Preserve line numbers through type stripping. An ordinary final expression
 // is also a display value. Only cloneable top-level data crosses cells.
 export function compile(source: string, scope: Scope) {
-  const js = strip(source);
-  const ast = parse(js, {
-    ecmaVersion: "latest",
-    sourceType: "script",
-    allowAwaitOutsideFunction: true,
-  });
+  const { js, ast } = program(source);
+  const edits: [number, string][] = [];
+  let exported = false;
+  for (const statement of ast.body) {
+    if (statement.type === "ExportDefaultDeclaration") {
+      edits.push([statement.start, "const __default = "]);
+      exported = true;
+    } else if (statement.type === "ImportDeclaration" || statement.type.startsWith("Export")) {
+      throw Error("Package imports and named exports require the local Bun runtime");
+    }
+  }
   const declared = new Set<string>();
   for (const node of ast.body) {
     if (node.type === "VariableDeclaration") {
@@ -29,7 +33,7 @@ export function compile(source: string, scope: Scope) {
       if (node.id) declared.add(node.id.name);
     }
   }
-  const edits: [number, string][] = [];
+
   const refs = new Set<string>();
   // Stop common accidental infinite loops, including braces omitted by the author.
   function loop({ body }: { body: Statement }) {
@@ -47,13 +51,23 @@ export function compile(source: string, scope: Scope) {
     DoWhileStatement: loop,
   });
   const last = ast.body.at(-1);
-  if (last?.type === "ExpressionStatement" && last.expression.type !== "AssignmentExpression") {
+  if (
+    !exported &&
+    last?.type === "ExpressionStatement" &&
+    last.expression.type !== "AssignmentExpression"
+  ) {
     edits.push(
       [last.start, "__result("],
       [js[last.end - 1] === ";" ? last.end - 1 : last.end, ")"],
     );
   }
-  let code = js;
+  const def = ast.body.find((node) => node.type === "ExportDefaultDeclaration");
+  let code =
+    def?.type === "ExportDefaultDeclaration"
+      ? js.slice(0, def.start) +
+        " ".repeat(def.declaration.start - def.start) +
+        js.slice(def.declaration.start)
+      : js;
   for (const [at, insert] of edits.sort((a, b) => b[0] - a[0]))
     code = code.slice(0, at) + insert + code.slice(at);
   const used = [...refs];
@@ -62,14 +76,14 @@ export function compile(source: string, scope: Scope) {
   return {
     bindings,
     names,
-    code: `const {${used.join(",")}}=__scope;\n${code}\n;__finish({${names.join(",")}})`,
+    code: `const {${used.join(",")}}=__scope;\n${code}\n;${exported ? "__result(await __default);" : ""}__finish({${names.join(",")}})`,
   };
 }
 
 const page = `<!doctype html><html><head><meta charset="utf-8">
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data: blob:; base-uri 'none'; form-action 'none'">
 <style>${styles}</style></head><body><main id="output"></main>
-<script>${library}\n${runner}</script></body></html>`;
+<script>${runner}</script></body></html>`;
 
 export function execute(
   out: HTMLElement,
@@ -77,6 +91,9 @@ export function execute(
   source: string,
   scope: Scope,
   params: Scope,
+  inputs: Scope,
+  dark: boolean,
+  timeoutMs: number,
   notify: (type: string, value: unknown) => void,
 ): Session {
   const { bindings, names, code } = compile(source, scope);
@@ -86,12 +103,12 @@ export function execute(
   frame.referrerPolicy = "no-referrer";
   const { port1: port, port2 } = new MessageChannel();
   let cancel: () => void;
-  const ready = new Promise<Scope>((resolve, reject) => {
+  const ready = new Promise<{ bindings: Scope; result: unknown }>((resolve, reject) => {
     const timer = setTimeout(() => {
       reject(Error("Cell timed out. Check the code and run it again."));
       frame.remove();
       port.close();
-    }, 8000);
+    }, timeoutMs);
     cancel = () => {
       clearTimeout(timer);
       reject(Error("Stopped"));
@@ -108,22 +125,19 @@ export function execute(
       }
       if (type === "done") {
         clearTimeout(timer);
-        resolve(
-          Object.fromEntries(
+        resolve({
+          result: data.result,
+          bindings: Object.fromEntries(
             names.filter((n) => Object.hasOwn(value, n)).map((n) => [n, value[n]]),
           ),
-        );
+        });
       }
       if (type === "preview" || type === "png") notify(type, value);
     };
     frame.addEventListener(
       "load",
       () => {
-        frame.contentWindow?.postMessage(
-          { code, params, bindings, dark: document.documentElement.classList.contains("night") },
-          "*",
-          [port2],
-        );
+        frame.contentWindow?.postMessage({ code, params, bindings, dark, inputs }, "*", [port2]);
       },
       { once: true },
     );

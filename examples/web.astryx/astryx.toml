@@ -1,0 +1,10 @@
+title = "Web components"
+version = "1"
+description = "Edit the element, event handlers and sound directly in the cells below."
+
+[execution]
+runtime = "browser"
+
+[params]
+start = 8
+tempo = 108

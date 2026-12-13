@@ -1,7 +1,7 @@
 // Run against a running local Astryx server with Playwright Chromium installed.
 import { chromium } from "playwright";
 import assert from "node:assert/strict";
-const b = await chromium.launch();
+const b = await chromium.launch({ executablePath: process.env.ASTRYX_CHROMIUM });
 const page = await b.newPage();
 page.setDefaultTimeout(12000);
 const errors = [];

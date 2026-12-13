@@ -1,56 +1,138 @@
 # Astryx
 
-Astryx is a local-first browser notebook for TypeScript, web experiments and AI workflows.
+Editable TypeScript notebooks for the browser and trusted local workspaces. One package supplies the editor, execution planner, ZIP format and CLI. The static Astro site and local CLI serve the same editor. Any client application can mount it in an element.
 
-[Notebook format and implementation plan](MASTER.md) · [Contributor instructions](AGENTS.md)
+**Development preview.** This branch builds a private npm tarball. No registry install, account or hosted execution service is required. See [MASTER.md](MASTER.md) for the architecture, decisions and remaining work.
 
-## Target format
+## Try it from this checkout
 
-An author opens a folder such as `image-models.astryx/`. Its only entries are `astryx.toml` and `cells/`. All notebooks in a workspace share its root `package.json` and lockfile. A single npm package supplies the editor, execution and rendering. The workspace holds datasets and generated assets.
-
-## Running the current prototype
-
-The current Bun host reads legacy star-block notebooks. Folder format v1 is planned. From the repository root, install dependencies and copy an example into the host's discovery directory.
+Use Bun, Node and npm. Run these commands at the repository root.
 
 ```sh
-bun install
-mkdir -p notebooks
-cp -Rn packages/notebooks/button-lab notebooks/
-bun run dev
+bun install --frozen-lockfile
+bun run dev:website
 ```
 
-Open [localhost:7331](http://localhost:7331). Use trusted local code. TypeScript runs in a Bun child process with time and output limits. The prototype supports Markdown, JSON, CSS and HTML previews, TypeScript checks and execution, HTML fragment export and optional PNG capture. Run `bun run screenshots:install` for Chromium.
+Open [the example gallery](http://localhost:4321/). Edit TypeScript, press Shift + Enter for the focused cell or Ctrl / Cmd + Enter for all. The site keeps example edits in browser storage when available. Use Download to keep a portable copy. Open notebook ZIP loads a copy in memory. Review the source and run it explicitly.
 
-## Shared editor
+## Install in a separate workspace
 
-Open the Astro homepage or the packaged host’s examples. Edit any cell, press **Shift + Enter** to run it or **Ctrl / Cmd + Enter** to run the notebook in order. Use **+ Code cell** to experiment. Changes stay in this browser. The reset arrow restores one example cell.
+```sh
+# From the repository root
+repo="$PWD"
+npm pack
+mkdir -p ../my-lab && cd ../my-lab
+# In a fresh workspace only
+printf '%s\n' '{"private":true,"type":"module"}' > package.json
+bun add "$repo/astryx-0.1.0.tgz"
+./node_modules/.bin/astryx new study
+./node_modules/.bin/astryx new plots browser
+./node_modules/.bin/astryx run study 002
+./node_modules/.bin/astryx open study
+```
 
-Browser cells run TypeScript after type stripping. The last expression, `display(value)`, DOM nodes and `console.log` render below the code. Later cells can read snapshots of earlier top-level named variables that support structured cloning. Functions and DOM nodes stay in their own cell. Rerun later cells to refresh their inputs. Try adding a cell with `xs.filter(x => x > 0).length` in Math playground.
+Open [the workspace](http://127.0.0.1:7331) or the URL printed by the CLI. Set `PORT` to change it. One server discovers every sibling `*.astryx/` folder. Use Save to write local edits. Run and type check save pending changes first. Stale writes are rejected. Download your edits before reloading a conflict.
 
-Each output uses an isolated sandboxed frame with network access restricted by its content security policy. Use trusted code. The loop guard and completion timeout cannot interrupt every form of synchronous work. For package imports, file access and type checking, use the local Bun workspace editor.
+**Trust boundary.** Bun executes with your local file, environment and network permissions. Inspect a notebook and its dependencies before running it. Never expose the local server to other users. Browser cells run in restricted frames with no package loader. Use data that can be shared publicly in web examples.
 
-- [Dune studies](http://localhost:7331/example/?book=dunes) generates a gallery, palette, split comparison, monochrome study and downloadable contact sheet.
-- [Math playground](http://localhost:7331/example/?book=math) plots sine waves, tangents and polar roses with live sliders.
-- [Web components](http://localhost:7331/example/?book=web) mounts a step sequencer and a counter. Play starts audio. Switching notebooks stops playback.
+## Notebook contract
 
-In the examples, open **Config** beside **Run all**. Edit output size, code visibility and parameters in Settings or `astryx.toml`. Use the resize icon on a cell to override output dimensions and **Use defaults** to remove its override. Display changes preserve mounted outputs. The TOML view represents this browser's demo state.
+```text
+my-lab/
+  package.json
+  bun.lock
+  study.astryx/
+    astryx.toml
+    cells/
+      001-values.ts
+      002-sum.ts
+  plots.astryx/
+    astryx.toml
+    cells/
+      001-values.ts
+      002-sum.ts
+  data/study/
+  output/study/<run-id>/
+```
 
-In the local editor, **Config** shows the normalized legacy settings. Apply writes HTML preview width and height to the existing numeric fields in the notebook’s `[preview]` table. Other settings remain file edits.
+Only the TOML and numbered cells travel in a notebook ZIP. Put secrets, dependencies, inputs, generated assets and shared helpers outside it. Share the workspace and lockfile as well when code needs local dependencies. Check source for secrets before sharing.
 
-The [Astro editor](apps/website/src/pages/editor.astro) loads notebooks through the local Bun API. Switch notebooks in the picker. The same build serves every notebook at [localhost:7331/editor/](http://localhost:7331/editor/). Notebook authors need only the installed package and Bun.
+```toml
+title = "Study"
+version = "1"
 
-`bun run dev` builds the editor before starting the local host. Rerun it after changing browser code or styles. The standalone Astro site has no local notebook API.
+[execution]
+runtime = "bun"
 
-To test the unpublished package, run `npm pack` at the repository root. In a separate workspace with Bun installed, run `bun add /absolute/path/to/astryx-0.1.0.tgz`, place the legacy examples under `notebooks/`, then run `bunx astryx`. The package includes the compiled editor and host. The host reads notebooks from the workspace where you launch it.
+[params]
+scale = 1
 
-## Development
+[display]
+width = "100%"
+height = "auto"
+code = true
 
-| Command | Purpose |
-| --- | --- |
-| `bun run new my-study` | Create a legacy notebook in `notebooks/` |
-| `bun run check` | Type-check the workspace |
-| `node packages/scripts/test-examples.mjs` | Test the running local host in Playwright Chromium |
-| `bun run dev:website` | Start the interactive Astro example |
-| `bun run build:website` | Build the website |
+[cells.002]
+height = 240
+```
 
-The browser client and server live in `apps/local`. The Astro pages live in `apps/website`. The internal packages provide parsing, rendering and Bun execution. Follow the [delivery sequence](MASTER.md#delivery-sequence) when migrating these pieces.
+Only the title and format version are required. Omitted runtime means browser. The CLI creates Bun notebooks by default. Use three-digit IDs, optional slugs and one of `.ts`, `.js`, `.md`, `.html`, `.css`, `.json`. Change order with `[notebook]` and `order = ["002", "001"]`. Other IDs follow in numeric order. IDs remain stable.
+
+```ts
+// 001-values.ts
+export default [2, 3, 5, 7]
+```
+
+```ts
+// 002-sum.ts
+const values = cell<number[]>("001")
+export default values.reduce((sum, n) => sum + n, 0) * params.scale
+```
+
+Use literal IDs and JSON-compatible exports for portable code. `display(value)` emits an additional output. The last displayed data value is the fallback result. A run executes the selected cell and all explicit prerequisites once each, even when a previous run succeeded. **Rerunning a dependent cell can repeat paid work.** Save expensive results to files and load them from a separate cell.
+
+Browser cells can draw with DOM and Canvas, use the final expression as output, and reuse cloneable named values from earlier cells in the current session. Only explicit `cell("001")` references schedule prerequisites. Local Bun cells are independent modules with real imports, top-level await, `ctx.data.json("input.json")`, `ctx.out.writeJson("result.json", value)` and `ctx.table(rows)`. The optional `astryx/cell` import provides typed Bun helpers for `cell`, `params` and `display`.
+
+## Embed in a page
+
+Run this on the client after the element exists. Use the same API from Astro, a Svelte action or vanilla TypeScript.
+
+```ts
+import { mount, createNotebook, pack, unpack } from "astryx"
+
+const notebook = createNotebook("sums", "browser")
+const view = mount(document.querySelector<HTMLElement>("#notebook")!, {
+  notebook,
+  mode: "interactive",
+  storageKey: "lesson-1-v1"
+})
+await view.run("002") // trusted starter only
+const bytes = pack(view.snapshot())
+const restored = unpack(bytes)
+// On navigation or component teardown
+view.destroy()
+```
+
+The source is `{ id, toml, files }` with filenames relative to `cells/`. Omit `storageKey` for an in-memory session. Give independent drafts distinct keys. `onChange(source)` lets the host persist changes. `viewer` shows read-only source and static previews. `interactive` embeds an editable notebook. `editor` adds workspace navigation. Automatic execution defaults off. Reserve `localRevision` for the local CLI bridge. See [public types](packages/editor/src/index.d.ts).
+
+## Move a notebook
+
+```sh
+./node_modules/.bin/astryx export study
+./node_modules/.bin/astryx import study.astryx.zip study-copy
+./node_modules/.bin/astryx migrate notebooks/old-lab migrated-lab
+```
+
+Migration reads the previous `notebook.astryx` and TOML, preserves original files, records ID mappings and sections, and copies legacy data and outputs to external folders. Review dependencies in the old package manifest and add compatible ones at the workspace root. Check custom paths, dotted references and helper imports manually. Import and migration refuse existing destinations.
+
+## Verify
+
+```sh
+bun run check
+bun run test
+bun run build
+bunx playwright install chromium
+bun run test:package
+```
+
+The last test builds a tarball, installs it in a temporary workspace, runs the CLI and tests local edits, conflicts, multiple embeds, ZIP import and the three examples in Chromium. Set `ASTRYX_CHROMIUM` for an existing Chromium executable. The separate local HTML-to-PNG utility uses Playwright's own browser installation.
