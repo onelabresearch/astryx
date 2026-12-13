@@ -1,365 +1,181 @@
-import { existsSync, mkdirSync, readdirSync, statSync } from "node:fs";
-import { join, resolve, sep } from "node:path";
-import { normalizeConfig } from "@astryx/core/config";
-import type { Cell, Notebook, NotebookSummary } from "@astryx/core/model";
-import { parseAstryx } from "@astryx/core/parse";
-import { exportFilename, renderHtmlFragment } from "@astryx/renderer/render";
-import { checkTypeScriptCell, runTypeScriptCell } from "@astryx/runtime-bun/index";
+#!/usr/bin/env bun
+import { existsSync, mkdirSync, writeFileSync, readFileSync } from "node:fs";
+import { join, resolve } from "node:path";
+import { runBun, check } from "@astryx/runtime-bun/index";
+import {
+  create,
+  read,
+  list,
+  migrate,
+  revision,
+  save,
+  verify,
+  Conflict,
+} from "@astryx/runtime-bun/workspace";
+import { parseNotebook, createNotebook } from "@astryx/core/config";
+import type { NotebookSource } from "@astryx/core/model";
+import { pack, unpack } from "@astryx/core/archive";
+import { renderHtmlDocument } from "@astryx/renderer/render";
+import { parse } from "smol-toml";
 
 const root = process.cwd();
-const notebooksRoot = join(root, "notebooks");
-const webRoot = join(root, "apps", "local", "src", "web");
-const activeRuns = new Map<string, number>();
+const [command = "open", arg = "", extra] = process.argv.slice(2);
+const id = arg.replace(/\.astryx$/, "");
+const webRoot = resolve(import.meta.dir, "../apps/website/dist");
+const active = new Set<string>();
+const usage =
+  "astryx new <slug> [browser|bun] | open [slug] | run <slug> [cell] | export <slug> | import <zip> [slug] | migrate <legacy-folder> [slug]";
 
-function safeJoin(base: string, ...parts: string[]): string {
-  const resolvedBase = resolve(base);
-  const full = resolve(resolvedBase, ...parts);
-  if (full !== resolvedBase && !full.startsWith(`${resolvedBase}${sep}`)) {
-    throw new Error("Path escaped base directory.");
+async function run() {
+  if (command === "new") {
+    if (extra && extra !== "browser" && extra !== "bun") throw Error(usage);
+    create(root, createNotebook(id, extra === "browser" ? "browser" : "bun"));
+    console.log("Created " + id + ".astryx");
+    return;
   }
-  return full;
-}
-
-async function readText(path: string): Promise<string> {
-  return await Bun.file(path).text();
-}
-
-async function writeText(path: string, value: string): Promise<void> {
-  await Bun.write(path, value);
-}
-
-async function loadNotebook(name: string): Promise<Notebook> {
-  const notebookDir = safeJoin(notebooksRoot, name);
-  const configText = await readText(join(notebookDir, "astryx.toml"));
-  const source = await readText(join(notebookDir, "notebook.astryx"));
-  const config = normalizeConfig(configText);
-  const parsed = parseAstryx(source);
-
-  return {
-    name,
-    source,
-    config,
-    sections: parsed.sections,
-    cells: parsed.cells,
-  };
-}
-
-function defaultPackageJson(name: string): string {
-  return `${JSON.stringify({
-    name,
-    private: true,
-    type: "module",
-    dependencies: {},
-    devDependencies: {},
-  }, null, 2)}\n`;
-}
-
-async function readNotebookPackageJson(name: string): Promise<string> {
-  const notebookDir = safeJoin(notebooksRoot, name);
-  const packagePath = safeJoin(notebookDir, "package.json");
-  if (!existsSync(packagePath)) {
-    return defaultPackageJson(name);
-  }
-  return await readText(packagePath);
-}
-
-function listNotebooks(): NotebookSummary[] {
-  if (!existsSync(notebooksRoot)) return [];
-
-  return readdirSync(notebooksRoot)
-    .filter((name) => {
-      const dir = join(notebooksRoot, name);
-      return (
-        statSync(dir).isDirectory() &&
-        existsSync(join(dir, "astryx.toml")) &&
-        existsSync(join(dir, "notebook.astryx"))
-      );
-    })
-    .map((name) => ({ name, title: name }));
-}
-
-async function listNotebooksWithTitles(): Promise<NotebookSummary[]> {
-  if (!existsSync(notebooksRoot)) return [];
-
-  const summaries: NotebookSummary[] = [];
-
-  for (const name of readdirSync(notebooksRoot)) {
-    const dir = join(notebooksRoot, name);
-    if (!statSync(dir).isDirectory()) continue;
-    if (!existsSync(join(dir, "astryx.toml"))) continue;
-    if (!existsSync(join(dir, "notebook.astryx"))) continue;
-
-    try {
-      const config = normalizeConfig(await readText(join(dir, "astryx.toml")));
-      summaries.push({ name, title: config.title });
-    } catch {
-      summaries.push({ name, title: name });
-    }
-  }
-
-  return summaries;
-}
-
-function findCell(notebook: Notebook, cellId: string): Cell {
-  const cell = notebook.cells.find((candidate) => candidate.id === cellId);
-  if (!cell) throw new Error(`Cell not found: ${cellId}`);
-  return cell;
-}
-
-async function buildWebApp(): Promise<Response> {
-  const result = await Bun.build({
-    entrypoints: [join(webRoot, "app.ts")],
-    target: "browser",
-    format: "esm",
-    sourcemap: "inline",
-    minify: false,
-  });
-
-  if (!result.success) {
-    return new Response(
-      result.logs.map((log) => log.message).join("\n"),
-      { status: 500, headers: { "content-type": "text/plain" } },
+  if (command === "migrate") {
+    console.log(
+      "Migrated " +
+        migrate(root, arg, extra).id +
+        ".astryx. Review dependencies in the original package.json.",
     );
+    return;
   }
-
-  const js = await result.outputs[0]!.text();
-  return new Response(js, {
-    headers: { "content-type": "application/javascript; charset=utf-8" },
-  });
-}
-
-async function screenshotHtml(html: string, outputPath: string): Promise<void> {
-  let playwright: typeof import("playwright");
-
-  try {
-    playwright = await import("playwright");
-  } catch {
-    throw new Error(
-      "Playwright is not installed. Run `bun install` and `bun run screenshots:install`, then try again.",
-    );
+  if (command === "import") {
+    const source = unpack(readFileSync(arg));
+    if (extra) source.id = extra;
+    create(root, source);
+    console.log("Imported " + source.id + ".astryx");
+    return;
   }
-
-  const browser = await playwright.chromium.launch();
-  const page = await browser.newPage({ viewport: { width: 390, height: 844 } });
-
-  try {
-    await page.setContent(html, { waitUntil: "networkidle" });
-    await page.screenshot({ path: outputPath, fullPage: true });
-  } finally {
-    await browser.close();
+  if (command === "export") {
+    const file = id + ".astryx.zip";
+    writeFileSync(file, pack(read(root, id)), { flag: "wx" });
+    console.log(file);
+    return;
   }
-}
-
-function jsonError(error: unknown, status = 500): Response {
-  return Response.json(
-    {
-      ok: false,
-      error: error instanceof Error ? error.message : String(error),
-    },
-    { status },
-  );
-}
-
-const server = Bun.serve({
-  port: Number(process.env.PORT ?? 7331),
-
-  async fetch(req) {
-    try {
-      const url = new URL(req.url);
-
-      if (url.pathname === "/") {
-        return new Response(Bun.file(join(webRoot, "index.html")), {
-          headers: { "content-type": "text/html; charset=utf-8" },
-        });
-      }
-
-      if (url.pathname === "/app.js") {
-        return await buildWebApp();
-      }
-
-      if (url.pathname === "/style.css") {
-        return new Response(Bun.file(join(webRoot, "style.css")), {
-          headers: { "content-type": "text/css; charset=utf-8" },
-        });
-      }
-
-      if (url.pathname === "/api/notebooks") {
-        if (req.method !== "GET") return jsonError("Method not allowed", 405);
-        return Response.json({ notebooks: await listNotebooksWithTitles() });
-      }
-
-      if (url.pathname.startsWith("/api/notebook/")) {
-        const name = decodeURIComponent(url.pathname.replace("/api/notebook/", ""));
-
-        if (req.method === "GET") {
-          return Response.json({ notebook: await loadNotebook(name) });
+  if (command === "run") {
+    const results = await runBun(root, parseNotebook(read(root, id)), extra);
+    console.log(JSON.stringify(results, null, 2));
+    if (results.some((r) => !r.ok)) process.exitCode = 1;
+    return;
+  }
+  if (command === "--help" || command === "-h") {
+    console.log(usage);
+    return;
+  }
+  if (command !== "open") throw Error(usage);
+  if (id) read(root, id);
+  if (!existsSync(join(webRoot, "editor/index.html"))) throw Error("Build the package first");
+  const server = Bun.serve({
+    hostname: "127.0.0.1",
+    port: Number(process.env.PORT ?? 7331),
+    maxRequestBodySize: 9 * 1024 * 1024,
+    idleTimeout: 0,
+    async fetch(req, host) {
+      try {
+        const url = new URL(req.url);
+        if (
+          !["localhost", "127.0.0.1"].some(
+            (name) => req.headers.get("host") === name + ":" + host.port,
+          )
+        )
+          return new Response("Invalid host", { status: 403 });
+        if (url.pathname.startsWith("/api/")) {
+          if (
+            req.headers.get("x-astryx") !== "1" ||
+            (req.headers.has("origin") && req.headers.get("origin") !== url.origin)
+          )
+            return new Response("Forbidden", { status: 403 });
+          return await api(req, url);
         }
-
-        if (req.method === "PUT") {
-          const body = (await req.json()) as { source?: string };
-          if (typeof body.source !== "string") {
-            return jsonError("Missing source string.", 400);
-          }
-
-          const notebookDir = safeJoin(notebooksRoot, name);
-          await writeText(join(notebookDir, "notebook.astryx"), body.source);
-
-          return Response.json({ ok: true, notebook: await loadNotebook(name) });
-        }
-
-        return jsonError("Method not allowed", 405);
-      }
-
-      if (url.pathname.startsWith("/api/package/")) {
-        const name = decodeURIComponent(url.pathname.replace("/api/package/", ""));
-
-        if (req.method === "GET") {
-          return Response.json({ packageJson: await readNotebookPackageJson(name) });
-        }
-
-        if (req.method === "PUT") {
-          const body = (await req.json()) as { packageJson?: string };
-          if (typeof body.packageJson !== "string") {
-            return jsonError("Missing packageJson string.", 400);
-          }
-
-          try {
-            JSON.parse(body.packageJson);
-          } catch (error) {
-            return jsonError(`Invalid package.json: ${error instanceof Error ? error.message : String(error)}`, 400);
-          }
-
-          const notebookDir = safeJoin(notebooksRoot, name);
-          await writeText(safeJoin(notebookDir, "package.json"), body.packageJson.trimEnd() + "\n");
-          return Response.json({ ok: true, packageJson: await readNotebookPackageJson(name) });
-        }
-
-        return jsonError("Method not allowed", 405);
-      }
-
-      if (url.pathname.startsWith("/api/export-html/")) {
-        if (req.method !== "POST") return jsonError("Method not allowed", 405);
-
-        const parts = url.pathname.replace("/api/export-html/", "").split("/");
-        const name = decodeURIComponent(parts[0] ?? "");
-        const cellId = decodeURIComponent(parts[1] ?? "");
-        const notebook = await loadNotebook(name);
-        const cell = findCell(notebook, cellId);
-
-        if (cell.ext !== "html") {
-          return jsonError("Only .html cells can be exported as HTML.", 400);
-        }
-
-        const notebookDir = safeJoin(notebooksRoot, name);
-        const outDir = safeJoin(notebookDir, notebook.config.paths.out);
-        mkdirSync(outDir, { recursive: true });
-
-        const filename = exportFilename(cell.id, cell.title, "html");
-        const outputPath = safeJoin(outDir, filename);
-        const html = renderHtmlFragment(cell.body, notebook.cells);
-
-        await writeText(outputPath, html);
-
-        return Response.json({ ok: true, path: `${notebook.config.paths.out}/${filename}` });
-      }
-
-      if (url.pathname.startsWith("/api/run-cell/")) {
-        if (req.method !== "POST") return jsonError("Method not allowed", 405);
-
-        const parts = url.pathname.replace("/api/run-cell/", "").split("/");
-        const name = decodeURIComponent(parts[0] ?? "");
-        const cellId = decodeURIComponent(parts[1] ?? "");
-        const notebook = await loadNotebook(name);
-        const cell = findCell(notebook, cellId);
-
-        if (cell.ext !== "ts" && cell.ext !== "js") {
-          return jsonError("Only .ts cells can be executed.", 400);
-        }
-
-        const active = activeRuns.get(name) ?? 0;
-        if (active >= notebook.config.execution.maxConcurrentRuns) {
-          return jsonError(
-            `Notebook already has ${active} active run(s). maxConcurrentRuns is ${notebook.config.execution.maxConcurrentRuns}.`,
-            409,
+        if (req.method !== "GET") return new Response(null, { status: 405 });
+        const route = url.pathname.replace(/\/$/, "");
+        if (["", "/editor", "/example"].includes(route)) {
+          return new Response(
+            Bun.file(
+              join(webRoot, route === "/example" ? "example/index.html" : "editor/index.html"),
+            ),
+            { headers: { "X-Frame-Options": "DENY", "Cache-Control": "no-store" } },
           );
         }
-
-        activeRuns.set(name, active + 1);
-
+        if (/^\/_astro\/[\w.-]+$/.test(route)) return new Response(Bun.file(join(webRoot, route)));
+        return new Response("Not found", { status: 404 });
+      } catch (e) {
+        return Response.json(
+          { error: (e as Error).message },
+          { status: e instanceof Conflict ? 409 : 400 },
+        );
+      }
+    },
+  });
+  console.log("Astryx running at http://127.0.0.1:" + server.port);
+}
+async function api(req: Request, url: URL) {
+  const [, , action, name, cellId] = url.pathname.split("/");
+  if (action === "notebooks" && req.method === "GET") {
+    const catalog = list(root).map((key) => {
+      try {
+        return { id: key, title: parseNotebook(read(root, key)).title };
+      } catch {
+        return { id: key, title: key + " (invalid)" };
+      }
+    });
+    return Response.json({ catalog, selected: id });
+  }
+  if (action === "notebook" && req.method === "GET") {
+    const source = read(root, name);
+    return Response.json({ source, revision: revision(source) });
+  }
+  if (req.method !== "POST") throw Error("Expected POST");
+  const body = (await req.json()) as { revision: string; source: NotebookSource };
+  if (active.has(name)) throw new Conflict("Notebook is busy");
+  if (action === "save") {
+    if (body.source.id !== name) throw Error("Notebook mismatch");
+    return Response.json({ revision: save(root, body.source, body.revision) });
+  }
+  const source = verify(root, name, body.revision);
+  const book = parseNotebook(source);
+  active.add(name);
+  try {
+    if (action === "run") return Response.json(await runBun(root, book, cellId, req.signal));
+    if (action === "check") return Response.json(await check(root, book, cellId, req.signal));
+    if (action === "html" || action === "png") {
+      const cell = book.cells.find((c) => c.id === cellId && c.ext === "html");
+      if (!cell) throw Error("Select an HTML cell");
+      const html = renderHtmlDocument(cell.body, book.cells);
+      const dir = join("output", name, crypto.randomUUID());
+      mkdirSync(dir, { recursive: true });
+      const path = join(dir, cell.title + "." + action);
+      if (action === "html") writeFileSync(path, html);
+      else {
+        const { chromium } = await import("playwright");
+        const browser = await chromium.launch();
         try {
-          const notebookDir = safeJoin(notebooksRoot, name);
-          const result = await runTypeScriptCell({
-            notebookDir,
-            cell,
-            config: notebook.config,
+          const conf = parse(source.toml) as any;
+          const { width, height } = { ...conf.display, ...conf.cells?.[cellId] };
+          const page = await browser.newPage({
+            viewport: {
+              width: typeof width === "number" ? width : 390,
+              height: typeof height === "number" ? height : 844,
+            },
+            javaScriptEnabled: false,
           });
-
-          return Response.json({ ok: true, result });
+          await page.route("**/*", (r) => r.abort());
+          await page.setContent(html);
+          await page.screenshot({ path });
         } finally {
-          const nextActive = (activeRuns.get(name) ?? 1) - 1;
-          if (nextActive <= 0) {
-            activeRuns.delete(name);
-          } else {
-            activeRuns.set(name, nextActive);
-          }
+          await browser.close();
         }
       }
-
-      if (url.pathname.startsWith("/api/check-cell/")) {
-        if (req.method !== "POST") return jsonError("Method not allowed", 405);
-
-        const parts = url.pathname.replace("/api/check-cell/", "").split("/");
-        const name = decodeURIComponent(parts[0] ?? "");
-        const cellId = decodeURIComponent(parts[1] ?? "");
-        const notebook = await loadNotebook(name);
-        const cell = findCell(notebook, cellId);
-
-        if (cell.ext !== "ts") {
-          return jsonError("Only .ts cells can be typechecked.", 400);
-        }
-
-        const notebookDir = safeJoin(notebooksRoot, name);
-        const result = await checkTypeScriptCell({
-          notebookDir,
-          cell,
-          config: notebook.config,
-        });
-
-        return Response.json({ ok: true, result });
-      }
-
-      if (url.pathname.startsWith("/api/screenshot/")) {
-        if (req.method !== "POST") return jsonError("Method not allowed", 405);
-
-        const parts = url.pathname.replace("/api/screenshot/", "").split("/");
-        const name = decodeURIComponent(parts[0] ?? "");
-        const cellId = decodeURIComponent(parts[1] ?? "");
-        const notebook = await loadNotebook(name);
-        const cell = findCell(notebook, cellId);
-
-        if (cell.ext !== "html") {
-          return jsonError("Only .html cells can be screenshotted.", 400);
-        }
-
-        const notebookDir = safeJoin(notebooksRoot, name);
-        const outDir = safeJoin(notebookDir, notebook.config.paths.out);
-        mkdirSync(outDir, { recursive: true });
-
-        const filename = exportFilename(cell.id, cell.title, "png");
-        const outputPath = safeJoin(outDir, filename);
-        const html = renderHtmlFragment(cell.body, notebook.cells);
-
-        await screenshotHtml(html, outputPath);
-
-        return Response.json({ ok: true, path: `${notebook.config.paths.out}/${filename}` });
-      }
-
-      return new Response("Not found", { status: 404 });
-    } catch (error) {
-      return jsonError(error);
+      return Response.json({ path });
     }
-  },
+    throw Error("Unknown operation");
+  } finally {
+    active.delete(name);
+  }
+}
+run().catch((e) => {
+  console.error(e.message);
+  process.exitCode = 1;
 });
-
-console.log(`Astryx running at http://localhost:${server.port}`);
-console.log(`Found notebooks: ${listNotebooks().map((n) => n.name).join(", ") || "none"}`);

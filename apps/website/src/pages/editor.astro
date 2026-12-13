@@ -1,0 +1,63 @@
+---
+import "@fontsource-variable/geist";
+import "@fontsource-variable/geist-mono";
+const { examples = false } = Astro.props;
+---
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Astryx</title>
+    <style is:global>body {margin:0;font-family:"Geist Variable",system-ui,sans-serif}#status{margin:2rem}#status:empty{display:none}</style>
+  </head>
+  <body>
+    <div id="status" role="status"></div>
+    <div id="app" data-examples={examples?"yes":"no"}></div>
+    <script>
+      import {mount,type NotebookSource} from "astryx";
+      import examples from "../../../../dist/examples.json";
+      const root=document.getElementById("app")!;
+      const status=document.getElementById("status")!;
+      const hosted=root.dataset.examples==="yes";
+      const url=new URL(location.href);
+      let current:ReturnType<typeof mount>|undefined;
+      let request=0;
+      async function load(path:string){
+        const r=await fetch(path,{headers:{"X-Astryx":"1"}});
+        if(!r.ok||!r.headers.get("content-type")?.includes("application/json"))throw Error("Open your workspace with astryx open.");
+        return r.json();
+      }
+      async function open(selected:string|null){
+        const token=++request;
+        try{
+          const info=hosted?{catalog:examples.map(e=>({id:e.source.id,title:e.title})),selected:"dunes"}:await load("/api/notebooks");
+          const id=info.catalog.some((entry:{id:string})=>entry.id===selected)?selected:info.selected||info.catalog[0]?.id;
+          if(!id){
+            status.textContent="No notebooks yet. Run astryx new hello in this workspace, then reload. ";
+            const link=document.createElement("a");link.href="/example/";link.textContent="Open examples";status.append(link);return;
+          }
+          const doc=hosted?examples.find(e=>e.source.id===id)!:await load("/api/notebook/"+id);
+          if(token!==request)return;
+          const select=(next:string)=>{
+            url.searchParams.set("book",next);url.hash="";history.replaceState(null,"",url);void open(next);
+          };
+          function importSource(notebook:NotebookSource){
+            // Validate and mount before disposing of the current view. Imported code is always idle.
+            const loaded=mount(root,{notebook,mode:"editor",catalog:info.catalog,onSelect:select,onImport:importSource});
+            current?.destroy();current=loaded;
+            document.title=notebook.id+" · Astryx";
+            status.textContent="Opened from ZIP. Download your changes before leaving. Bun cells require the local CLI.";
+            window.scrollTo(0,0);
+          }
+          current?.destroy();status.textContent="";
+          current=mount(root,{notebook:doc.source,mode:"editor",catalog:info.catalog,localRevision:doc.revision,
+            storageKey:hosted?"examples.v1":undefined,autoRun:hosted,onSelect:select,onImport:hosted?importSource:undefined});
+          document.title=info.catalog.find((item:{id:string})=>item.id===id)?.title+" · Astryx";
+          window.scrollTo({top:0,behavior:"instant"});
+        }catch(e){status.textContent=(e as Error).message}
+      }
+      void open(url.searchParams.get("book"));
+    </script>
+  </body>
+</html>

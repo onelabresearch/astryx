@@ -1,377 +1,87 @@
-# Astryx Master Plan
+# Astryx implementation plan
 
-This document is the source of truth for what Astryx is, where things live, and what we are building toward.
+The unit of distribution is one versioned npm package. The unit of authorship is a folder. The unit of execution is a request to run a cell or the whole notebook. A notebook needs no application scaffold, route file or server of its own.
 
-## One Sentence
+## Current code
 
-Astryx is a local-first notebook for plain Markdown, HTML, CSS, JSON, and TypeScript, with a browser app that renders cells, typechecks/runs TypeScript locally, and exports useful artifacts.
-
-It is not Jupyter, not a full app framework, not a fake UI library, and not a sandbox platform.
-
-## The Key Distinction
-
-There are two different things:
-
-```txt
-1. Notebook source
-   The file a person opens in Cursor, VS Code, vim, or any editor.
-
-2. Notebook renderer/editor
-   The browser UI that turns that source into previews, runs, outputs, screenshots, and exports.
+```mermaid
+flowchart TD
+    Site["Static Astro site"] --> Editor["astryx.mount(element, options)"]
+    Host["Any client page, including SvelteKit"] --> Editor
+    CLI["astryx open · one loopback server"] -->|serves built Astro editor| Editor
+    Folder["Workspace folders"] <-->|revision-checked files| CLI
+    Editor -->|browser notebook| Web["Planner in the tab"]
+    Editor -->|local Bun notebook| CLI
+    CLI --> Local["Planner in Bun"]
+    Web --> Frame["Sandboxed frame per running code cell"]
+    Local --> Child["Fresh Bun child per code cell"]
+    Frame -->|DOM output and data| Editor
+    Child -->|structured results via local API| Editor
+    Child --> Files["External data and run artifacts"]
 ```
 
-Jupyter works the same way conceptually. A `.ipynb` file is JSON; the Jupyter frontend reads that JSON and renders Markdown, code, and output MIME types in the browser. The raw file is not the browser experience.
+Both planners use [the same source](packages/core/src/engine.ts). A run uses one of them. The editor mounts into a normal DOM element with a shadow root per instance. A frame is used inside a browser cell for its live output and script context. It can resize without rebuilding the page. Static HTML gets a separate script-disabled preview. Markdown and local structured data render directly.
 
-Astryx should keep the same separation, but with a source file that is pleasant to read in an IDE.
+| Responsibility | Source of truth |
+| --- | --- |
+| Notebook schema and source ZIP | [config.ts](packages/core/src/config.ts), [archive.ts](packages/core/src/archive.ts) |
+| Dependency analysis, order, cancellation and request-local values | [engine.ts](packages/core/src/engine.ts) |
+| Editor, lifecycle and settings | [study.ts](packages/editor/src/study.ts), [config.ts](packages/editor/src/config.ts) |
+| Browser compilation and output | [kernel.ts](packages/runtime-browser/src/kernel.ts), [runner.js](packages/runtime-browser/src/runner.js) |
+| Local files, revision checks and migration | [workspace.ts](packages/runtime-bun/src/workspace.ts) |
+| Local scheduling and real module imports | [index.ts](packages/runtime-bun/src/index.ts), [child.ts](packages/runtime-bun/src/child.ts) |
+| CLI, static assets and loopback API | [local host](apps/local/src/server/index.ts) |
+| Public package and deployment | [build.ts](packages/scripts/build.ts), [Astro host](apps/website/src/pages/editor.astro) |
 
-## Product Goals
+### Execution
 
-Astryx should make it easy to:
+1. Parse version, IDs, order, parameters and runtime. Resolve the target's explicit dependencies. Reject missing IDs, cycles, invalid syntax and malformed JSON in the selected plan before calling the executor.
+2. Execute serially in dependency order. A diamond graph runs its shared prerequisite once. A failure stops the remaining steps. A new request gets fresh values. The bounded source cache holds up to 64 small parsed programs per process. It never skips side effects.
+3. In the browser, strip TypeScript, instrument common loops and send code and cloneable values over a private message port. An output stays mounted until replaced or destroyed. Browser session variables are a convenience. Use explicit literals such as `cell("001")` and serializable default exports for reproducibility.
+4. For local execution, save edits against the current revision. The server checks the revision and admits one active operation per notebook. Each child checks the planned source and imports the actual file with Bun automatic install disabled. Relative imports and workspace packages resolve normally. A new process trades startup time for clean module state and independent termination. The CLI returns a JSON array of code-cell reports.
+5. The default deadline is eight seconds. Bun captures up to 1 MiB each for stdout and stderr and bounds the result file at 5 MiB. Configure `timeoutMs`, `stdoutBytes`, `stderrBytes` and `resultBytes` under `[execution]`. Browser timeouts and loop counters are best effort. Neither runtime provides hard resource isolation for hostile workloads.
+6. Output dimensions inherit from display defaults and then cell overrides. Applying a size keeps the live output. Browser parameter changes rerun the notebook. Local Bun runs require an explicit action. Avoid putting paid work in prerequisites. Keep model generation separate from loading and visualizing saved artifacts.
 
-```txt
-write notes
-write normal HTML
-write CSS beside that HTML
-run small TypeScript cells
-preview HTML/CSS in a browser
-capture structured TypeScript outputs
-export fragments, screenshots, and later benchmarks
-keep every notebook as a normal local folder
-```
+## Distribution and storage
 
-The product should feel like a notebook, not like a generated app project.
+| Surface | Current behavior | Next decision |
+| --- | --- | --- |
+| One Lab | Existing site stays independent | Link to the hosted editor. Embed selected lessons with the package only if needed. |
+| Hosted Astryx | Static Astro output at `apps/website/dist`. Examples save source drafts to localStorage. ZIP imports start idle in memory. | Deploy from repository root with `bun run build`. Use one stable editor URL plus a document ID. |
+| Local workspace | One installation and one `astryx open` for all notebooks. `astryx run study 002` works headlessly for agents. | Publish a reviewed npm version, pin it in the workspace and update with the package manager. |
+| Other applications | Mount on the client and call `destroy()` on teardown. | Pin a package version and rebuild to upgrade. A link to the hosted editor picks up its deployment automatically. |
+| Standalone download | Private npm tarball currently works with Bun. | Consider a signed CLI with embedded assets and checksums after demand is clear. A curl installer should verify releases and support rollback. |
 
-## Non-Goals
+Build the editor once before Astro builds. Static routes import the same public entry as external consumers. Changes to library code require a new build. Existing notebook files remain untouched across compatible package upgrades. Version the document schema independently. Test old ZIPs and legacy fixtures before publishing. Keep the previous package and deployment available for rollback.
 
-Do not build these into the core right now:
+## Next work in order
 
-```txt
-Jupyter protocol
-Docker runtime
-remote execution
-multi-user collaboration
-fake Astryx UI primitives
-required React
-required Astro
-full hostile-code sandboxing
-full IDE extension
-```
+### 1. Harden execution before expanding the UI
 
-Those may become integrations later, but they should not shape the first clean version.
+- Measure planning, Bun startup, module import, execution, serialization and paint separately. Benchmark cold and warm runs for one cell, a ten-cell chain, a diamond and two simultaneous notebooks. Publish p50 and p95 with hardware, Bun version and fixture sizes. Avoid claiming a speedup from parser-cache timings alone.
+- Keep fresh Bun children until measurements justify a reusable worker. Require equivalent cancellation, environment isolation, dependency refresh, memory bounds and no state leakage between runs before switching. Add process-tree cleanup, output streaming and source-mapped diagnostics.
+- Add opt-in, explicit reuse for expensive results. Include source, transitive input digests, parameters, runtime and lockfile version in the key. Require an explicit version for external data and provider calls. Never put secrets in run metadata. Distinguish Run fresh from reuse and test invalidation and duplicate billing.
+- Test browser worker execution for pure computation. Keep DOM output in a restricted frame. Add size limits, validate received messages, bound diagnostics and disable automatic execution for imported code. Require a separate execution origin and hard resource limits before supporting untrusted public notebooks.
+- Finish interrupted-save recovery, dependency conflict previews for migration and browser draft migration. Settings preserve comments in ordinary tables and ask before reformatting complex commented TOML. Legacy source stays available. Browser drafts from the previous demo use different storage keys.
 
-## Current Prototype
+### 2. Finish notebook interactions and portability
 
-The current prototype uses:
+- Add move, duplicate, delete and undo for existing cells, stable order updates, unsaved edit recovery, keyboard navigation and accessible resizing. Test two editors on one page at narrow widths. Add code-level display options and presets after defining a single dimension resolver.
+- Provide a dependency report for ZIP imports and relative helper references. Keep the default ZIP source-only. Offer a separate reproducible workspace export with user-selected dependencies, a lockfile and an explicit asset list.
+- Add a typed output protocol for images, files and interactive web components. Keep arbitrary provider SDKs in workspace dependencies. A Bun cell should eventually be able to return an artifact reference that a browser renderer displays. Current notebooks select one runtime. TSX, mixed-runtime graphs and stored output playback are future work.
 
-```txt
-notebooks/<name>/
-  astryx.toml
-  notebook.astryx
-  data/
-  out/
-  .astryx/       generated run state
-```
+### 3. Share and save online
 
-`notebook.astryx` is a star-block source file:
+Start with browser-only demos and downloadable ZIPs. No account or compute backend is needed for this stage. Add IndexedDB for larger anonymous drafts, quota errors and recovery. Keep an explicit export action because device storage can be cleared.
 
-```astryx
-* astryx 0.1
+For cross-device saves, add authentication and an API with owner and collaborator checks. Store notebooks, immutable revision IDs, head pointers, memberships and revocable share grants in a relational database. Store source ZIPs and optional artifacts as separate private objects. Upload with size limits and a digest, then advance the head only if the base revision matches. Return a conflict on concurrent edits and offer a fork. Add quotas, retention, deletion, orphan cleanup and restore tests.
 
-** Section
+Publish a link to an immutable revision. Default to read-only source and safe output snapshots. Let recipients fork before editing. Require explicit permission to run imported code. Keep provider credentials, private inputs, environment files and unsanitized outputs out of links. Test private access denial, revocation, concurrent writes, deletion and exporting a hosted revision back to the local CLI.
 
-*** 000 Note.md
-# Note
+### 4. Add hosted compute only when needed
 
-*** 001 Demo.html
-<button>Save</button>
+Keep storage and execution independent. For remote SDKs or model credentials, the authenticated API should submit a specific immutable revision to a queue. Run it in a fresh isolated environment with resource limits, scoped file access, restricted network access and short-lived credentials. Stream events by run ID and persist authorized artifacts separately. Enforce spend limits, idempotency, cancellation and cleanup. Never run uploaded source inside the web app or its storage API.
 
-*** 002 Styles.css
-button {
-  padding: 8px 12px;
-}
+### 5. Polish examples and release
 
-*** 003 Run.ts
-ctx.json({ ok: true });
-```
-
-This works, but it is not the ideal long-term source format because it is custom syntax.
-
-## Target Source Format
-
-The target should be Markdown-native:
-
-```txt
-notebooks/<name>/
-  astryx.toml
-  notebook.md
-  data/
-  out/
-  .astryx/
-```
-
-Example:
-
-````md
-# Button Lab
-
-Plain notes render naturally in any Markdown preview.
-
-```html id=001 name=button
-<button class="primary">Save</button>
-```
-
-```css id=002 name=styles
-.primary {
-  background: black;
-  color: white;
-}
-```
-
-```ts id=003 name=data
-ctx.json({ ok: true });
-```
-````
-
-Why this is better:
-
-```txt
-readable in any IDE
-normal Markdown preview works for notes
-HTML/CSS/TS are obvious fenced code blocks
-no custom star syntax to learn
-browser app can still parse cells
-no second generated Markdown representation needed
-```
-
-Important: do not maintain both `notebook.astryx` and `notebook.md` as separate source files. That will drift. The source should be one file.
-
-## Rendering Model
-
-The browser app is the renderer.
-
-Current cell behavior should be:
-
-```txt
-.md    render Markdown text
-.html  render an HTML fragment
-.css   inject into HTML previews/exports
-.json  render formatted JSON
-.ts    typecheck, run locally, and render outputs
-```
-
-HTML cells should be fragments by default, not full documents:
-
-```html
-<button>Save</button>
-```
-
-not:
-
-```html
-<!doctype html>
-<html>
-...
-</html>
-```
-
-If we later need full-document mode, it should be explicit, for example:
-
-````md
-```html mode=document
-<!doctype html>
-...
-```
-````
-
-## TypeScript Execution
-
-TypeScript cells typecheck and run locally through Bun, but not in the server process.
-
-Execution path:
-
-```txt
-browser clicks Run
-→ local Bun server
-→ packages/runtime-bun
-→ child Bun process
-→ .astryx/runs/<run-id>/
-→ result returned to browser
-```
-
-Default limits should stay conservative:
-
-```toml
-[execution]
-timeoutMs = 5000
-stdoutBytes = 1048576
-stderrBytes = 1048576
-resultBytes = 5242880
-maxConcurrentRuns = 1
-```
-
-This is operational isolation. It is not security sandboxing. Astryx notebooks are local trusted code.
-
-## Output Model
-
-TypeScript cells should produce outputs through a small context API:
-
-```ts
-ctx.text("hello");
-ctx.json({ ok: true });
-ctx.table([{ name: "alpha", score: 1 }]);
-
-const input = await ctx.data.json<{ ok: boolean }>("input.json");
-await ctx.out.writeJson("result.json", input);
-```
-
-The browser should render outputs by type:
-
-```txt
-text   preformatted text
-json   formatted JSON
-table  table/grid view
-stdout preformatted stream
-stderr error stream
-error  message and stack
-```
-
-This mirrors the Jupyter idea of typed outputs without adopting the Jupyter protocol.
-
-## Export Model
-
-Default exports should be literal and unsurprising:
-
-```txt
-HTML cell export       HTML fragment + injected CSS
-Screenshot            rendered fragment in Chromium
-TS output export       JSON run result, later
-Benchmark export       run report, later
-```
-
-Do not wrap HTML fragments in full documents unless the user asks for document mode.
-
-## Repo Layout
-
-Current repo layout:
-
-```txt
-apps/local/
-  package.json         @astryx/local
-  src/server/          Bun HTTP server and APIs
-  src/web/             browser notebook shell
-
-packages/core/
-  package.json         @astryx/core
-  src/model.ts         shared notebook types
-  src/config.ts        tiny TOML config parser
-  src/parse.ts         notebook source parser/serializer
-  src/run.ts           run result/output types
-
-packages/renderer/
-  package.json         @astryx/renderer
-  src/markdown.ts      markdown preview renderer
-  src/render.ts        HTML fragment rendering/export helpers
-  src/style.ts         tiny reset CSS
-
-packages/runtime-bun/
-  package.json         @astryx/runtime-bun
-  src/index.ts         bounded local TS execution
-
-scripts/
-  new-notebook.ts      creates a notebook folder
-
-notebooks/
-  empty/               minimal example
-  button-lab/          HTML/CSS/TS example
-  runtime-lab/         runtime behavior tests
-```
-
-## Package Responsibilities
-
-`packages/core` should know about notebook data, not browser UI or Bun process execution.
-
-`packages/renderer` should convert cells into display/export strings. It should not invent a design system.
-
-`packages/runtime-bun` should typecheck and run TS cells with limits. It should not know about browser layout.
-
-`apps/local` should glue everything together: filesystem, API routes, browser bundle, and notebook UI.
-
-## Current Problems To Fix
-
-The prototype still needs cleanup:
-
-```txt
-1. Move from notebook.astryx to notebook.md.
-2. Make cell type/filename editing reliable in the browser UI.
-3. Make HTML fragment export the default everywhere.
-4. Remove stale generated artifacts from examples.
-5. Keep config small and obvious.
-6. Add insertion/deletion/reordering controls.
-7. Add tests around parser, renderer, and runtime behavior.
-```
-
-## Roadmap
-
-### Phase 1: Clean Source
-
-```txt
-adopt notebook.md as the source file
-parse Markdown headings and fenced code blocks as cells
-keep notebook.astryx compatibility only as migration support
-make IDE viewing useful without a special extension
-```
-
-### Phase 2: Better Browser Editing
-
-```txt
-edit cell name/type in the UI
-insert/delete/move cells
-save without corrupting source
-show render mode clearly
-show run state clearly
-```
-
-### Phase 3: Runtime Output
-
-```txt
-stabilize ctx API
-persist run records
-export run results
-render tables nicely
-add output size/timeout UI
-```
-
-### Phase 4: Visual Workflows
-
-```txt
-screenshot matrix
-viewport controls
-simple benchmark cells
-compare screenshots/runs
-```
-
-### Phase 5: Packaging
-
-```txt
-Tauri or local desktop shell
-project-level notebook browser
-optional IDE integration
-```
-
-## Design Principle
-
-When deciding between a clever Astryx-specific feature and a boring web-native feature, choose the boring web-native feature.
-
-Use:
-
-```txt
-Markdown for notes
-HTML for markup
-CSS for style
-TypeScript for logic
-JSON for data
-local folders for notebooks
-browser app for rich rendering
-```
-
-Avoid inventing syntax, UI vocabulary, or execution semantics unless there is a concrete problem that normal web primitives cannot solve.
+Use the same three source notebooks for local and hosted regression tests. Expand examples and the One Lab UI after the execution contract settles. Run the [verification commands](README.md#verify), inspect the tarball contents, test a clean upgrade and rollback, confirm the npm package name and release ownership, and publish only with explicit approval.

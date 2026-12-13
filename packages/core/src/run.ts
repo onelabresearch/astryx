@@ -1,45 +1,14 @@
 export type RunOutput =
-  | {
-      kind: "text";
-      value: string;
-    }
-  | {
-      kind: "json";
-      value: unknown;
-    }
-  | {
-      kind: "table";
-      value: unknown[];
-    };
-
-export type CellRunResult = {
+  | { kind: "text"; value: string }
+  | { kind: "json"; value: unknown }
+  | { kind: "table"; value: unknown[] };
+export type CellResult = {
+  id: string;
   runId: string;
-  ok: boolean;
-  exitCode: number | null;
   durationMs: number;
-  stdout: string;
-  stderr: string;
-  stdoutTruncated: boolean;
-  stderrTruncated: boolean;
+  ok: boolean;
   outputs: RunOutput[];
-  error?: {
-    message: string;
-    stack?: string;
-  };
-  timedOut?: boolean;
-};
-
-export type CellCheckResult = {
-  checkId: string;
-  ok: boolean;
-  exitCode: number | null;
-  durationMs: number;
   stdout: string;
   stderr: string;
-  stdoutTruncated: boolean;
-  stderrTruncated: boolean;
-  timedOut?: boolean;
-  error?: {
-    message: string;
-  };
+  error?: string;
 };

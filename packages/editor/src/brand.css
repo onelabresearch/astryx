@@ -1,0 +1,21 @@
+.astryx-mark {
+  position: relative;
+  display: inline-block;
+  flex: none;
+  width: 24px;
+  height: 24px;
+}
+
+.astryx-mark::before,
+.astryx-mark::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background:
+    linear-gradient(currentColor, currentColor) center / 100% 16.67% no-repeat,
+    linear-gradient(currentColor, currentColor) center / 16.67% 100% no-repeat;
+}
+
+.astryx-mark::after {
+  transform: rotate(45deg);
+}

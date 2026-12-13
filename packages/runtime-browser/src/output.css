@@ -1,0 +1,265 @@
+:root {
+  --paper: #fff;
+  --wash: #f8f9fa;
+  --line: #e5e6e9;
+  --hover: #eceef1;
+  --ink: #17181b;
+  --sub: #696e77;
+  --muted: #818690;
+  --accent: #315eef;
+  --green: #008e62;
+  --mono: ui-monospace, monospace;
+  --rail: 234px;
+  color-scheme: light;
+  font:
+    100% system-ui,
+    sans-serif;
+  scroll-behavior: smooth;
+}
+:root.night {
+  color-scheme: dark;
+  --paper: #121315;
+  --wash: #18191c;
+  --line: #2c2e33;
+  --hover: #282a30;
+  --ink: #eceef3;
+  --sub: #afb2bc;
+  --muted: #979da8;
+  --accent: #91afff;
+  --green: #63d8b1;
+}
+* {
+  box-sizing: border-box;
+}
+
+body {
+  font: 14px system-ui;
+  color: var(--ink);
+  margin: 0;
+  display: flow-root;
+  background: var(--paper);
+}
+main {
+  display: grid;
+  gap: 16px;
+  grid-template-columns: minmax(0, 1fr);
+  justify-items: stretch;
+  container-type: inline-size;
+}
+main:empty {
+  display: none;
+}
+pre {
+  color: var(--ink);
+  font:
+    14px/1.6 ui-monospace,
+    monospace;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  margin: 0;
+}
+button {
+  font: inherit;
+  cursor: pointer;
+  min-height: 34px;
+  padding: 4px 14px;
+  border: 1px solid var(--line);
+  color: inherit;
+  background: var(--wash);
+  border-radius: 0;
+}
+main > button {
+  justify-self: start;
+}
+button:hover {
+  background: var(--hover);
+}
+button:active {
+  transform: scale(0.96);
+}
+.gallery {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 12px;
+}
+.gallery button {
+  border: none;
+}
+.gallery button:before {
+  position: absolute;
+  top: 10px;
+  right: 12px;
+  content: "";
+  border: solid white;
+  border-width: 2px 2px 0 0;
+  width: 9px;
+  height: 9px;
+  opacity: 0.85;
+  z-index: 2;
+}
+.colors {
+  gap: 0;
+  margin: 0;
+}
+.colors button {
+  border: none;
+}
+.control {
+  margin: 6px 0;
+}
+click-counter {
+  display: flex;
+  justify-content: center;
+  align-items: center;
+  gap: 22px;
+  padding: 16px 0;
+}
+click-counter button {
+  font: 22px system-ui;
+  width: 44px;
+  height: 40px;
+}
+click-counter output {
+  font:
+    500 30px ui-monospace,
+    monospace;
+  min-width: 2em;
+  text-align: center;
+}
+canvas {
+  display: block;
+  width: 100%;
+  height: auto;
+}
+.gallery button {
+  position: relative;
+  overflow: hidden;
+  padding: 0;
+  display: block;
+  color: white;
+  background: #14141b;
+  cursor: zoom-in;
+}
+.gallery button:after {
+  content: "";
+  position: absolute;
+  inset: 60% 0 0;
+  background: linear-gradient(transparent, #04040a66);
+}
+.gallery canvas {
+  transition: transform 0.6s cubic-bezier(0.2, 0.75, 0.3, 1);
+}
+.gallery button:hover canvas {
+  transform: scale(1.036);
+}
+.gallery span,
+.gallery svg {
+  position: absolute;
+  z-index: 1;
+  bottom: 15px;
+  left: 16px;
+  letter-spacing: -0.01em;
+}
+.gallery svg {
+  left: auto;
+  right: 15px;
+  opacity: 0.8;
+}
+.colors {
+  display: flex;
+  margin-top: 10px;
+}
+.colors button {
+  flex: 1;
+  height: 52px;
+  padding: 0;
+}
+.colors button:hover {
+  transform: translateY(-4px);
+}
+.compare {
+  position: relative;
+  overflow: hidden;
+}
+.compare canvas {
+  aspect-ratio: 2;
+  object-fit: cover;
+}
+.compare canvas + canvas {
+  position: absolute;
+  inset: 0;
+  clip-path: inset(0 0 0 var(--split));
+}
+.compare:after {
+  content: "";
+  position: absolute;
+  inset: 0 auto 0 var(--split);
+  width: 2px;
+  background: white;
+}
+.control {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  font-size: 0.85rem;
+  color: var(--sub);
+}
+.control input {
+  flex: 1;
+  min-width: 0;
+  width: 0;
+  margin: 0;
+  cursor: pointer;
+  accent-color: var(--ink);
+}
+.control b {
+  font: 0.85rem var(--mono);
+  min-width: 38px;
+  text-align: right;
+}
+.pads {
+  display: grid;
+  grid-template-columns: 20px repeat(8, 1fr);
+  align-items: center;
+  gap: 6px;
+  margin: 20px 0 14px;
+  font: 0.8rem var(--mono);
+  color: var(--sub);
+}
+.pads button {
+  height: clamp(27px, 5.2cqw, 50px);
+  min-height: 0;
+  padding: 0;
+  background: var(--hover);
+  transition:
+    background 0.14s,
+    transform 0.12s;
+}
+.pads button[aria-pressed="true"],
+.meter .lit {
+  background: var(--accent);
+}
+.pads button:hover {
+  box-shadow: inset 0 0 0 1px var(--sub);
+}
+.pads button.now {
+  background: #f5b786;
+}
+.pads button.now[aria-pressed="true"] {
+  background: #fd7329;
+}
+
+@media (max-width: 540px) {
+  .gallery {
+    gap: 5px;
+  }
+  .gallery button canvas {
+    height: clamp(156px, 43vw, 220px);
+    object-fit: cover;
+  }
+  .gallery button span {
+    left: 8px;
+    bottom: 10px;
+    font-size: 0.78rem;
+  }
+}
